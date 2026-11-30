@@ -107,24 +107,12 @@
             font-weight: bold;
         }
 
-        .header{
-            width: 100%;
-        }
-
-        .header .header-logo {
-            width: 20%;
-        }
-
-        .header-logo .logo {
-            width: 10mm;
-            height: 10mm;
-        }
-
         /* Content */
         .content-page .title {
             font-size: 14pt;
             font-weight: bold;
             text-transform: uppercase;
+            text-align:center;
             color: #064e3b;
         }
 
@@ -260,9 +248,12 @@
             'filters' => $schoolFilters,
             'school' => $schoolName,
         ])
-        {{-- Konten leger dikelompokkan per kelas --}}
+        {{-- Konten leger dikelompokkan per kelas; kop aktif sejak halaman konten pertama. --}}
         @forelse ($schoolClasses as $class)
-            <pagebreak orientation="L" />
+            <pagebreak
+                orientation="L"
+                odd-header-name="html_legerKop{{ $school['id'] }}"
+                odd-header-value="1" />
 
             @include('leger-grades.content', [
                 'rows' => $class['students'] ?? [],
@@ -271,7 +262,10 @@
                 'school' => $school,
             ])
         @empty
-            <pagebreak orientation="L" />
+            <pagebreak
+                orientation="L"
+                odd-header-name="html_legerKop{{ $school['id'] }}"
+                odd-header-value="1" />
             @include('leger-grades.content', [
                 'rows' => [],
                 'summary' => [],
@@ -280,7 +274,8 @@
             ])
         @endforelse
         @unless ($loop->last)
-            <pagebreak orientation="P" />
+            {{-- Matikan kop sebelum cover sekolah berikutnya. --}}
+            <pagebreak orientation="P" odd-header-value="off" />
         @endunless
     @endforeach
 </body>

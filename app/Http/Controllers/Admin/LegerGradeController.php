@@ -47,10 +47,10 @@ class LegerGradeController extends Controller
 
             'margin_left' => 10,
             'margin_right' => 10,
-            'margin_top' => 10,
+            'margin_top' => 16,
             'margin_bottom' => 10,
 
-            'margin_header' => 5,
+            'margin_header' => 4,
             'margin_footer' => 5,
 
             'default_font' => 'dejavusans',
@@ -71,13 +71,27 @@ class LegerGradeController extends Controller
 
         // Logo
         $logoPath = public_path('img/logo.png');
+        $logoPath = is_file($logoPath) ? $logoPath : null;
 
         $labels = $data['filters']['labels'] ?? [];
+
+        // Kop halaman konten: logo di paling kiri, identitas sekolah di sebelahnya.
+        foreach ($data['school_reports'] ?? [] as $schoolReport) {
+            $mpdf->DefHTMLHeaderByName(
+                'legerKop'.$schoolReport['id'],
+                view('leger-grades.header', [
+                    'school' => $schoolReport['name'],
+                    'academic_year' => $labels['academic_year'] ?? '-',
+                    'exam_type' => $labels['exam_type'] ?? '-',
+                    'logo_path' => $logoPath,
+                ])->render()
+            );
+        }
 
         // Render Blade
         $html = view('leger-grades.pdf', [
             'title' => 'Leger Nilai',
-            'logo_path' => is_file($logoPath) ? $logoPath : null,
+            'logo_path' => $logoPath,
             'institution_name' => $labels['school'] ?? 'Seluruh Lembaga',
             'rows' => $data['rows'],
             'columns' => $data['columns'],

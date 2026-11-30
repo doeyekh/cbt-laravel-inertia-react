@@ -384,6 +384,10 @@ class LegerGradeControllerTest extends TestCase
         ])->render();
 
         $this->assertSame(3, substr_count($html, 'class="cover-page"'));
+        $this->assertSame(4, substr_count($html, 'odd-header-name="html_legerKop'));
+        $this->assertStringContainsString('odd-header-name="html_legerKop1"', $html);
+        $this->assertStringContainsString('odd-header-name="html_legerKop2"', $html);
+        $this->assertStringContainsString('odd-header-name="html_legerKop3"', $html);
         $this->assertStringContainsString('SMA Nusantara', $html);
         $this->assertStringContainsString('SMA Harapan', $html);
         $this->assertStringContainsString('SMP Tanpa Nilai', $html);

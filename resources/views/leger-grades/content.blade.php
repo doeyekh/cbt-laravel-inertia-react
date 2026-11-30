@@ -38,38 +38,13 @@
     $adminName = $adminName ?: '-';
     @endphp
 
-    <div class="title">Leger Nilai</div>
-
-    <div class="subtitle">
-        Rekap nilai ujian {{ $filters['labels']['exam_type'] ?? '-' }}
-    </div>
-
     <div class="meta">
-        Sekolah: <strong>{{ $schoolName }}</strong>
-        &nbsp;|&nbsp;
-        Tahun Ajaran: <strong>{{ $filters['labels']['academic_year'] ?? '-' }}</strong>
-        &nbsp;|&nbsp;
         Kelas: <strong>{{ $className }}</strong>
-        &nbsp;|&nbsp;
+        <br>
         Mapel: <strong>{{ $filters['labels']['subject'] ?? '-' }}</strong>
-        &nbsp;|&nbsp;
-        Jenis Ujian: <strong>{{ $filters['labels']['exam_type'] ?? '-' }}</strong>
     </div>
-    <table class="header">
-        <tr>
-            <td class="header-logo">
-
-                @if ($logo_path)
-                <img
-                    src="{{ $logo_path }}"
-                    alt="Logo Lembaga"
-                    class="logo">
-                @endif
-            </td>
-        </tr>
-    </table>
-
-    <div class="divider"></div>
+    <div class="title">Leger Nilai</div>
+    <br>
 
     {{-- Summary --}}
     <table class="summary">
@@ -122,10 +97,9 @@
     <table class="data">
         <thead>
             <tr>
-                <th class="text-center" width="5%">No</th>
+                <th class="text-center" width="2%">No</th>
                 <th width="10%">Nomor Peserta</th>
-                <th width="10%">NISN</th>
-                <th>Nama Siswa</th>
+                <th width="20%">Nama Siswa</th>
 
                 @foreach ($columns as $column)
                 <th class="text-center">
@@ -148,10 +122,6 @@
 
                 <td>
                     {{ $row['participant_number'] ?? '-' }}
-                </td>
-
-                <td>
-                    {{ $row['nisn'] ?? '-' }}
                 </td>
 
                 <td>
@@ -199,15 +169,20 @@
                 <p>Mengetahui,</p>
                 <p>Kepala Sekolah</p>
 
-                <div class="signature-space"></div>
+                <div class="signature-space">
+                    <br><br><br><br><br>
+                </div>
 
                 <p class="signature-name">{{ $headmasterName }}</p>
             </td>
 
             <td>
-                <p>Admin Sekolah</p>
+                <p>{{ $print_date }}</p>
+                <p>Proktor Ujian</p>
 
-                <div class="signature-space"></div>
+                <div class="signature-space">
+                    <br><br><br><br><br>
+                </div>
 
                 <p class="signature-name">{{ $adminName }}</p>
             </td>
