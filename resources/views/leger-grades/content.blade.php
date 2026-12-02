@@ -97,7 +97,7 @@
     <table class="data">
         <thead>
             <tr>
-                <th class="text-center" width="2%">No</th>
+                <th class="text-center" width="5%">No</th>
                 <th width="10%">Nomor Peserta</th>
                 <th width="20%">Nama Siswa</th>
 
@@ -177,7 +177,7 @@
             </td>
 
             <td>
-                <p>{{ $print_date }}</p>
+                <p>Subang, {{ $print_date }}</p>
                 <p>Proktor Ujian</p>
 
                 <div class="signature-space">
