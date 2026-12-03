@@ -2,21 +2,23 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\ExamPackageStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreExamTypeRequest;
 use App\Http\Requests\Admin\UpdateExamTypeRequest;
 use App\Models\ExamType;
-use App\Models\School;
 use App\Models\User;
+use App\Repositories\Contracts\ExamTypeRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class ExamTypeController extends Controller
 {
+    public function __construct(
+        private readonly ExamTypeRepositoryInterface $examTypes
+    ) {}
+
     /**
      * Display a paginated listing of exam types.
      */
@@ -26,48 +28,18 @@ class ExamTypeController extends Controller
 
         $accessibleSchoolIds = $request->user()->accessibleSchoolIds();
         $search = trim((string) $request->string('search'));
-
         $schoolFilter = (int) $request->integer('school_id');
 
         if (! in_array($schoolFilter, $accessibleSchoolIds, true)) {
             $schoolFilter = 0;
         }
 
-        $baseQuery = ExamType::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->when($schoolFilter > 0, fn ($query) => $query->where('school_id', $schoolFilter));
-
-        $examTypesPaginator = (clone $baseQuery)
-            ->with('school')
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('code', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%")
-                        ->orWhere('description', 'like', "%{$search}%")
-                        ->orWhereHas('school', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('code', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $examTypesPaginator = $this->examTypes
+            ->paginateForSchools($accessibleSchoolIds, $search, $schoolFilter, 5)
             ->through(fn (ExamType $examType): array => $this->presentExamType($examType));
 
-        $totalExamTypes = (clone $baseQuery)->count();
-        $activeCount = (clone $baseQuery)->where('is_active', true)->count();
-
-        $activeExamType = (clone $baseQuery)
-            ->with('school')
-            ->where('is_active', true)
-            ->first();
-
-        $schools = School::query()
-            ->whereIn('id', $accessibleSchoolIds)
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
+        $stats = $this->examTypes->getSummaryStats($accessibleSchoolIds, $schoolFilter);
+        $schools = $this->examTypes->getAccessibleSchools($accessibleSchoolIds);
 
         return Inertia::render('ExamTypes/Index', [
             'title' => 'Manajemen Jenis Ujian',
@@ -78,9 +50,9 @@ class ExamTypeController extends Controller
                 'school_id' => $schoolFilter > 0 ? $schoolFilter : null,
             ],
             'stats' => [
-                'total' => $totalExamTypes,
-                'active' => $activeExamType ? $this->presentExamType($activeExamType) : null,
-                'inactive' => $totalExamTypes - $activeCount,
+                'total' => $stats['total'],
+                'active' => $stats['first_active'] ? $this->presentExamType($stats['first_active']) : null,
+                'inactive' => $stats['total'] - $stats['active_count'],
             ],
         ]);
     }
@@ -96,15 +68,13 @@ class ExamTypeController extends Controller
 
         $this->authorizeSchoolAccess($request->user(), (int) $data['school_id']);
 
-        $examType = DB::transaction(
-            fn (): ExamType => ExamType::create([
-                'school_id' => (int) $data['school_id'],
-                'code' => strtoupper(trim((string) $data['code'])),
-                'name' => trim((string) $data['name']),
-                'description' => $data['description'] ?? null,
-                'is_active' => false,
-            ])
-        );
+        $examType = $this->examTypes->create([
+            'school_id' => (int) $data['school_id'],
+            'code' => strtoupper(trim((string) $data['code'])),
+            'name' => trim((string) $data['name']),
+            'description' => $data['description'] ?? null,
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -123,7 +93,7 @@ class ExamTypeController extends Controller
 
         $data = $request->validated();
 
-        $examType->update([
+        $updatedExamType = $this->examTypes->update($examType, [
             'code' => isset($data['code']) ? strtoupper(trim((string) $data['code'])) : $examType->code,
             'name' => isset($data['name']) ? trim((string) $data['name']) : $examType->name,
             'description' => array_key_exists('description', $data) ? $data['description'] : $examType->description,
@@ -132,7 +102,7 @@ class ExamTypeController extends Controller
         return back()->with('toast', [
             'type' => 'success',
             'title' => 'Berhasil Diperbarui',
-            'description' => "Jenis ujian \"{$examType->name}\" (kode {$examType->code}) telah diperbarui.",
+            'description' => "Jenis ujian \"{$updatedExamType->name}\" (kode {$updatedExamType->code}) telah diperbarui.",
         ]);
     }
 
@@ -140,27 +110,24 @@ class ExamTypeController extends Controller
      * Toggle the active status of the specified exam type.
      * Lebih dari satu jenis ujian boleh aktif sekaligus.
      */
-    public function toggleStatus(Request $request, $examTypeId): RedirectResponse
+    public function toggleStatus(Request $request, int $examTypeId): RedirectResponse
     {
         $this->authorizeExamManage($request->user());
 
-        $examType = ExamType::findOrFail($examTypeId);
+        $examType = $this->examTypes->findOrFailById($examTypeId);
 
         $this->authorizeRecordAccess($request->user(), $examType);
 
-        $wasActive = $examType->is_active;
+        $wasActive = (bool) $examType->is_active;
+        $affectedPackages = $this->examTypes->countNonDraftPackages($examType);
 
-        $affectedPackages = $examType->examPackages()
-            ->where('status', '!=', ExamPackageStatus::Draft->value)
-            ->count();
-
-        $examType->update([
+        $updatedExamType = $this->examTypes->update($examType, [
             'is_active' => ! $wasActive,
         ]);
 
-        $isActive = $examType->is_active;
+        $isActive = (bool) $updatedExamType->is_active;
 
-        $description = "Jenis ujian \"{$examType->name}\" sekarang ".($isActive ? 'aktif' : 'tidak aktif').'.';
+        $description = "Jenis ujian \"{$updatedExamType->name}\" sekarang ".($isActive ? 'aktif' : 'tidak aktif').'.';
 
         if ($affectedPackages > 0) {
             $description .= " {$affectedPackages} paket ujian dikembalikan ke status draft.";
@@ -181,7 +148,7 @@ class ExamTypeController extends Controller
         $this->authorizeExamManage($request->user());
         $this->authorizeRecordAccess($request->user(), $examType);
 
-        $packageCount = $examType->examPackages()->count();
+        $packageCount = $this->examTypes->countPackages($examType);
 
         if ($packageCount > 0) {
             return back()->with('toast', [
@@ -193,7 +160,7 @@ class ExamTypeController extends Controller
 
         $name = $examType->name;
 
-        $examType->delete();
+        $this->examTypes->delete($examType);
 
         return back()->with('toast', [
             'type' => 'success',

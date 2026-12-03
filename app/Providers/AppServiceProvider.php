@@ -34,6 +34,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(SchoolRepositoryInterface::class, EloquentSchoolRepository::class);
         $this->app->bind(SubjectRepositoryInterface::class, EloquentSubjectRepository::class);
         $this->app->bind(SubjectTeacherRepositoryInterface::class, EloquentSubjectTeacherRepository::class);
+        $this->app->bind(\App\Repositories\Contracts\ExamTypeRepositoryInterface::class, \App\Repositories\EloquentExamTypeRepository::class);
     }
 
     /**

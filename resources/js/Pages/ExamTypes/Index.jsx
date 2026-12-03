@@ -12,6 +12,7 @@ import { useToast } from '@/Hooks/useToast';
 import ExamTypeTable from './Components/ExamTypeTable';
 import ExamTypeModal from './Components/ExamTypeModal';
 import { route } from '@/Utils/route';
+import ExamTypeStats from './Components/ExamTypeStats';
 
 const PER_PAGE = 5;
 
@@ -196,66 +197,8 @@ export default function ExamTypesIndex({ examTypes, schools = [], filters, stats
                 </div>
 
                 {/* Stats Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Jenis Ujian
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {total}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-primary text-[24px]">
-                                    quiz
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
 
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1 truncate">
-                                    {activeType?.name ?? '-'}
-                                </h3>
-                                {activeType && (
-                                    <p className="text-xs text-on-surface-variant font-body mt-0.5">
-                                        Kode {activeType.code}
-                                    </p>
-                                )}
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-success/10 flex items-center justify-center shrink-0">
-                                <span className="material-symbols-outlined text-success text-[24px]">
-                                    check_circle
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Tidak Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {inactiveCount}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-tertiary-container/30 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-tertiary text-[24px]">
-                                    history
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-                </div>
+                <ExamTypeStats stats={{ total, active: activeType, inactive: inactiveCount }} />
 
                 {/* Table */}
                 <Card padding="p-0">
