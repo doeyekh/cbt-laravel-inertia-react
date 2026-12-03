@@ -10,6 +10,7 @@ import ToastContainer from '@/Components/Layout/ToastContainer';
 import { useToast } from '@/Hooks/useToast';
 import ClassMemberTable from './Components/ClassMemberTable';
 import AddClassMemberModal from './Components/AddClassMemberModal';
+import ClassMemberStats from './Components/ClassMemberStats';
 import { route } from '@/Utils/route';
 
 export default function ClassMembersIndex({
@@ -121,10 +122,6 @@ export default function ClassMembersIndex({
         );
     };
 
-    const total = stats?.total ?? members?.total ?? 0;
-    const maleCount = stats?.male ?? 0;
-    const femaleCount = stats?.female ?? 0;
-
     const className = schoolClass
         ? `${schoolClass.code} · ${schoolClass.name}`
         : 'Kelas';
@@ -168,61 +165,7 @@ export default function ClassMembersIndex({
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Anggota
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {total}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-primary text-[24px]">
-                                    groups
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Laki-laki
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1 truncate">
-                                    {maleCount}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-secondary-container flex items-center justify-center shrink-0">
-                                <span className="material-symbols-outlined text-secondary text-[24px]">
-                                    male
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Perempuan
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {femaleCount}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-tertiary-container/30 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-tertiary text-[24px]">
-                                    female
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-                </div>
+                <ClassMemberStats stats={stats} />
 
                 <Card padding="p-0">
                     <div className="px-6 py-4 bg-surface-container-low/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

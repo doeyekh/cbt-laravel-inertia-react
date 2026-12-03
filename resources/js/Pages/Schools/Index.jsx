@@ -10,6 +10,7 @@ import ToastContainer from '@/Components/Layout/ToastContainer';
 import { useToast } from '@/Hooks/useToast';
 import SchoolTable from './Components/SchoolTable';
 import SchoolModal from './Components/SchoolModal';
+import SchoolStats from './Components/SchoolStats';
 import { route } from '@/Utils/route';
 
 export default function SchoolsIndex({ schools, filters, stats, teachers, permissions }) {
@@ -179,61 +180,7 @@ export default function SchoolsIndex({ schools, filters, stats, teachers, permis
                 </div>
 
                 {/* Stats Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Sekolah
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.total ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-primary text-[24px]">
-                                    school
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Sekolah Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.active ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-success/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-success text-[24px]">
-                                    check_circle
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Tidak Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.inactive ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-tertiary-container/30 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-tertiary text-[24px]">
-                                    history
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-                </div>
+                <SchoolStats stats={stats} />
 
                 {/* Table */}
                 <Card padding="p-0">

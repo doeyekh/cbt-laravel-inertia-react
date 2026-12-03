@@ -10,9 +10,8 @@ import ToastContainer from '@/Components/Layout/ToastContainer';
 import { useToast } from '@/Hooks/useToast';
 import ClassTable from './Components/ClassTable';
 import ClassModal from './Components/ClassModal';
+import ClassStats from './Components/ClassStats';
 import { route } from '@/Utils/route';
-import StatCardGroup from '@/Components/UI/stat-card-group';
-import useClassStatistic from './Components/useClassStatistuc';
 
 export default function ClassesIndex({ classes, filters, schools, academicYears, stats }) {
     const { flash } = usePage().props;
@@ -34,16 +33,6 @@ export default function ClassesIndex({ classes, filters, schools, academicYears,
     const rows = classes?.data ?? [];
     const editingItem = rows.find((schoolClass) => schoolClass.id === editingId) ?? null;
     const deletingItem = rows.find((schoolClass) => schoolClass.id === deletingId) ?? null;
-
-    const total = stats?.total ?? classes?.total ?? 0;
-    const activeCount = stats?.active ?? 0;
-    const inactiveCount = stats?.inactive ?? 0;
-
-    const statistics = useClassStatistic({
-        total,
-        activeCount,
-        inactiveCount,
-    });
 
     useEffect(() => {
         if (skipInitialSearch.current) {
@@ -196,9 +185,7 @@ export default function ClassesIndex({ classes, filters, schools, academicYears,
                 </div>
 
                 {/* Stats Cards */}
-                <div>
-                    <StatCardGroup items={statistics} columns={3} />
-                </div>
+                <ClassStats stats={stats} fallbackTotal={classes?.total ?? 0} />
 
                 {/* Table */}
                 <Card padding="p-0">

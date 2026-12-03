@@ -2,14 +2,13 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreSubjectTeacherRequest;
 use App\Http\Requests\Admin\UpdateSubjectTeacherRequest;
 use App\Models\SchoolClass;
-use App\Models\Subject;
 use App\Models\SubjectTeacher;
 use App\Models\User;
+use App\Repositories\Contracts\SubjectTeacherRepositoryInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,6 +17,10 @@ use Inertia\Response;
 
 class SubjectTeacherController extends Controller
 {
+    public function __construct(
+        private readonly SubjectTeacherRepositoryInterface $subjectTeachers,
+    ) {}
+
     /**
      * Display a paginated listing of subject teachers for the given class.
      */
@@ -27,45 +30,14 @@ class SubjectTeacherController extends Controller
 
         $search = trim((string) $request->string('search'));
 
-        $subjectTeachers = SubjectTeacher::query()
-            ->where('school_class_id', $schoolClass->id)
-            ->with(['subject', 'teacher'])
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->whereHas('subject', function ($query) use ($search): void {
-                        $query->where('name', 'like', "%{$search}%");
-                    })
-                        ->orWhereHas('teacher', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->orderBy('id')
-            ->paginate(5)
-            ->withQueryString()
+        $subjectTeachers = $this->subjectTeachers
+            ->paginateFor($schoolClass, $search)
             ->through(fn (SubjectTeacher $subjectTeacher): array => $this->presentSubjectTeacher($subjectTeacher));
 
-        $totalSubjectTeachers = SubjectTeacher::query()
-            ->where('school_class_id', $schoolClass->id)
-            ->count();
-
-        $activeCount = SubjectTeacher::query()
-            ->where('school_class_id', $schoolClass->id)
-            ->where('is_active', true)
-            ->count();
-
-        $subjects = Subject::query()
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'code', 'name']);
-
-        $teachers = User::query()
-            ->where('role', UserRole::Guru->value)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'name', 'email', 'school_id']);
-
-        $schoolClass->load(['school', 'academicYear']);
+        $stats = $this->subjectTeachers->statsFor($schoolClass);
+        $subjects = $this->subjectTeachers->subjectOptions();
+        $teachers = $this->subjectTeachers->teacherOptions();
+        $schoolClass = $this->subjectTeachers->loadClassContext($schoolClass);
 
         return Inertia::render('SubjectTeachers/Index', [
             'title' => 'Pembelajaran',
@@ -84,11 +56,7 @@ class SubjectTeacherController extends Controller
             'filters' => [
                 'search' => $search,
             ],
-            'stats' => [
-                'total' => $totalSubjectTeachers,
-                'active' => $activeCount,
-                'inactive' => $totalSubjectTeachers - $activeCount,
-            ],
+            'stats' => $stats,
         ]);
     }
 
@@ -100,7 +68,7 @@ class SubjectTeacherController extends Controller
         $this->authorizeSubjectTeacherManage($request->user(), $schoolClass);
 
         try {
-            SubjectTeacher::create([
+            $this->subjectTeachers->create([
                 'school_class_id' => $schoolClass->id,
                 'academic_year_id' => $schoolClass->academic_year_id,
                 'subject_id' => $request->validated('subject_id'),
@@ -127,9 +95,10 @@ class SubjectTeacherController extends Controller
      */
     public function update(UpdateSubjectTeacherRequest $request, SchoolClass $schoolClass, SubjectTeacher $subjectTeacher): RedirectResponse
     {
-        $this->authorizeSubjectTeacherManage($request->user(), $subjectTeacher->schoolClass);
+        $this->ensureBelongsToClass($schoolClass, $subjectTeacher);
+        $this->authorizeSubjectTeacherManage($request->user(), $schoolClass);
 
-        $subjectTeacher->update([
+        $this->subjectTeachers->update($subjectTeacher, [
             'teacher_id' => $request->validated('teacher_id'),
         ]);
 
@@ -145,15 +114,14 @@ class SubjectTeacherController extends Controller
      */
     public function toggleStatus(Request $request, SchoolClass $schoolClass, SubjectTeacher $subjectTeacher): RedirectResponse
     {
-        $this->authorizeSubjectTeacherManage($request->user(), $subjectTeacher->schoolClass);
+        $this->ensureBelongsToClass($schoolClass, $subjectTeacher);
+        $this->authorizeSubjectTeacherManage($request->user(), $schoolClass);
 
-        $wasActive = $subjectTeacher->is_active;
-
-        $subjectTeacher->update([
-            'is_active' => ! $wasActive,
+        $this->subjectTeachers->update($subjectTeacher, [
+            'is_active' => ! $subjectTeacher->is_active,
         ]);
 
-        $isActive = $subjectTeacher->fresh()->is_active;
+        $isActive = (bool) $subjectTeacher->is_active;
 
         return back()->with('toast', [
             'type' => 'success',
@@ -167,7 +135,8 @@ class SubjectTeacherController extends Controller
      */
     public function destroy(Request $request, SchoolClass $schoolClass, SubjectTeacher $subjectTeacher): RedirectResponse
     {
-        $this->authorizeSubjectTeacherManage($request->user(), $subjectTeacher->schoolClass);
+        $this->ensureBelongsToClass($schoolClass, $subjectTeacher);
+        $this->authorizeSubjectTeacherManage($request->user(), $schoolClass);
 
         if ($subjectTeacher->is_active) {
             return back()->with('toast', [
@@ -177,13 +146,23 @@ class SubjectTeacherController extends Controller
             ]);
         }
 
-        $subjectTeacher->delete();
+        $this->subjectTeachers->delete($subjectTeacher);
 
         return back()->with('toast', [
             'type' => 'success',
             'title' => 'Berhasil Dihapus',
             'description' => 'Penugasan guru pengampuh mata pelajaran telah dihapus.',
         ]);
+    }
+
+    /**
+     * Ensure the assignment belongs to the class from the route.
+     */
+    private function ensureBelongsToClass(SchoolClass $schoolClass, SubjectTeacher $subjectTeacher): void
+    {
+        if ((int) $subjectTeacher->school_class_id !== (int) $schoolClass->id) {
+            abort(404);
+        }
     }
 
     /**

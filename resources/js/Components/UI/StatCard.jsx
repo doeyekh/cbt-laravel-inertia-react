@@ -4,6 +4,7 @@ import Card from "@/components/ui/card";
 export default function StatCard({
     title,
     value,
+    description,
     icon,
     color = "primary",
     iconBackground,
@@ -21,6 +22,12 @@ export default function StatCard({
                     <h3 className="font-headline text-2xl font-bold text-on-surface mt-1 truncate">
                         {value}
                     </h3>
+
+                    {description && (
+                        <p className="text-xs text-on-surface-variant font-body mt-0.5 truncate">
+                            {description}
+                        </p>
+                    )}
                 </div>
 
                 <div

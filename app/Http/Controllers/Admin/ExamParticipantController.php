@@ -22,6 +22,7 @@ use Dompdf\Options;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -478,12 +479,14 @@ class ExamParticipantController extends Controller
 
         $dompdf = new Dompdf($options);
 
-       
         $html = view('exam-participant.cards', [
             'school' => [
                 'name' => $school->name,
                 'code' => $school->code,
                 'headmaster_name' => $school->headmaster?->name ?? '-',
+                'logo' => $school->logo_path && Storage::disk('public')->exists($school->logo_path)
+                    ? Storage::disk('public')->path($school->logo_path)
+                    : null,
             ],
             'academic_year' => [
                 'code' => $academicYear->code,

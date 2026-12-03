@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useForm, usePage } from '@inertiajs/react';
 import { route } from '@/Utils/route';
 import Modal from '@/Components/UI/Modal';
@@ -7,6 +7,7 @@ import Select from '@/Components/UI/Select';
 import Textarea from '@/Components/UI/Textarea';
 import Button from '@/Components/UI/Button';
 import Badge from '@/Components/UI/Badge';
+import useSpoofedMethod from '@/Hooks/useSpoofedMethod';
 
 const emptyForm = {
     code: '',
@@ -14,6 +15,8 @@ const emptyForm = {
     headmaster_id: '',
     admin_id: '',
     address: '',
+    logo: null,
+    remove_logo: false,
 };
 
 const MAX_CODE_LENGTH = 20;
@@ -32,13 +35,17 @@ export default function SchoolModal({
     const { auth } = usePage().props;
     const isAdministrator = auth?.user?.is_administrator ?? (auth?.user?.role === 'administrator');
 
-    const { data, setData, post, put, processing, errors, clearErrors } =
+    const { data, setData, post, transform, processing, errors, clearErrors } =
         useForm(emptyForm);
     const [clientErrors, setClientErrors] = useState({});
+    const [previewUrl, setPreviewUrl] = useState(null);
+    const logoInputRef = useRef(null);
 
     const initialDataId = initialData?.id ?? null;
     const isEdit = mode === 'edit' && Boolean(initialData);
     const isShow = mode === 'show' && Boolean(initialData);
+
+    useSpoofedMethod(transform, isEdit);
 
     useEffect(() => {
         if (!isOpen) {
@@ -50,6 +57,7 @@ export default function SchoolModal({
         setData(
             initialData
                 ? {
+                      ...emptyForm,
                       code: initialData.code ?? '',
                       name: initialData.name ?? '',
                       headmaster_id: initialData.headmaster_id
@@ -62,7 +70,47 @@ export default function SchoolModal({
                   }
                 : emptyForm
         );
+        setPreviewUrl(initialData?.logo_url ?? null);
+
+        if (logoInputRef.current) {
+            logoInputRef.current.value = '';
+        }
     }, [isOpen, initialDataId]);
+
+    useEffect(() => {
+        return () => {
+            if (previewUrl?.startsWith('blob:')) {
+                URL.revokeObjectURL(previewUrl);
+            }
+        };
+    }, [previewUrl]);
+
+    const handleLogoChange = (event) => {
+        const file = event.target.files?.[0] ?? null;
+
+        setData({
+            ...data,
+            logo: file,
+            remove_logo: false,
+        });
+
+        if (file) {
+            setPreviewUrl(URL.createObjectURL(file));
+        }
+    };
+
+    const handleRemoveLogo = () => {
+        setData({
+            ...data,
+            logo: null,
+            remove_logo: true,
+        });
+        setPreviewUrl(null);
+
+        if (logoInputRef.current) {
+            logoInputRef.current.value = '';
+        }
+    };
 
     const fieldError = (field) => clientErrors[field] ?? errors[field];
 
@@ -134,7 +182,7 @@ export default function SchoolModal({
         };
 
         if (isEdit) {
-            put(route('admin.schools.update', initialData.id), options);
+            post(route('admin.schools.update', initialData.id), options);
 
             return;
         }
@@ -180,6 +228,22 @@ export default function SchoolModal({
 
             {isShow ? (
                 <div className="space-y-4">
+                    <div className="flex justify-center">
+                        <div className="w-24 h-24 rounded-2xl border border-outline-variant/40 bg-surface-container-low flex items-center justify-center overflow-hidden">
+                            {previewUrl ? (
+                                <img
+                                    src={previewUrl}
+                                    alt={`Logo ${initialData?.name ?? 'sekolah'}`}
+                                    className="h-full w-full object-contain p-2"
+                                />
+                            ) : (
+                                <span className="material-symbols-outlined text-on-surface-variant text-[36px]">
+                                    image
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
                     <div>
                         <p className="text-[11px] font-label font-semibold uppercase tracking-wider text-on-surface-variant">
                             Kode
@@ -266,6 +330,59 @@ export default function SchoolModal({
                 </div>
             ) : (
                 <form onSubmit={handleSubmit} className="space-y-4">
+                    <div className="flex items-center gap-4">
+                        <div className="w-16 h-16 rounded-xl border border-outline-variant/40 bg-surface-container-low flex items-center justify-center overflow-hidden shrink-0">
+                            {previewUrl ? (
+                                <img
+                                    src={previewUrl}
+                                    alt="Pratinjau logo sekolah"
+                                    className="h-full w-full object-contain p-1.5"
+                                />
+                            ) : (
+                                <span className="material-symbols-outlined text-on-surface-variant text-[28px]">
+                                    image
+                                </span>
+                            )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                            <label
+                                htmlFor="school-logo"
+                                className="block text-[11px] font-label font-semibold text-on-surface-variant mb-1.5 uppercase tracking-wider"
+                            >
+                                Logo Sekolah
+                            </label>
+                            <input
+                                ref={logoInputRef}
+                                id="school-logo"
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                onChange={handleLogoChange}
+                                disabled={processing}
+                                className="block w-full text-xs text-on-surface-variant file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary/20"
+                            />
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <p className="text-[10px] text-on-surface-variant font-body">
+                                    JPG, PNG, atau WEBP. Maksimal 2 MB.
+                                </p>
+                                {previewUrl && (
+                                    <button
+                                        type="button"
+                                        onClick={handleRemoveLogo}
+                                        disabled={processing}
+                                        className="text-[10px] font-label font-semibold text-error hover:underline disabled:opacity-60"
+                                    >
+                                        Hapus logo
+                                    </button>
+                                )}
+                            </div>
+                            {fieldError('logo') && (
+                                <p className="mt-1 text-[10px] font-label text-error">
+                                    {fieldError('logo')}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+
                     <div>
                         <Input
                             id="school-code"

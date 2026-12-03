@@ -2,21 +2,26 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\School\StoreSchoolRequest;
 use App\Http\Requests\Admin\School\UpdateSchoolRequest;
 use App\Models\School;
 use App\Models\User;
+use App\Repositories\Contracts\SchoolRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class SchoolController extends Controller
 {
+    public function __construct(
+        private readonly SchoolRepositoryInterface $schools,
+    ) {}
+
     /**
      * Display a paginated listing of schools.
      */
@@ -27,59 +32,9 @@ class SchoolController extends Controller
         $user = $request->user();
         $search = trim((string) $request->string('search'));
 
-        $query = School::query()
-            ->with([
-                'headmaster:id,name,username',
-                'admin:id,name,username',
-            ]);
-
-        if (! $user->isAdministrator()) {
-            $query->where(function ($query) use ($user): void {
-                $query->where('headmaster_id', $user->id)
-                    ->orWhere('admin_id', $user->id);
-            });
-        }
-
-        $schools = $query
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('name', 'like', "%{$search}%")
-                        ->orWhere('code', 'like', "%{$search}%")
-                        ->orWhereHas('headmaster', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('admin', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->orderByDesc('is_active')
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $schools = $this->schools
+            ->paginate($user, $search)
             ->through(fn (School $school): array => $this->presentSchool($school, $user));
-
-        $statsQuery = School::query();
-        if (! $user->isAdministrator()) {
-            $statsQuery->where(function ($query) use ($user): void {
-                $query->where('headmaster_id', $user->id)
-                    ->orWhere('admin_id', $user->id);
-            });
-        }
-
-        $teachers = $user->isAdministrator()
-            ? User::query()
-                ->where('role', UserRole::Guru->value)
-                ->whereNull('deleted_at')
-                ->orderBy('name')
-                ->get(['id', 'name', 'username'])
-                ->map(fn (User $user): array => [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'username' => $user->username,
-                ])
-                ->all()
-            : [];
 
         return Inertia::render('Schools/Index', [
             'title' => 'Manajemen Sekolah',
@@ -87,15 +42,11 @@ class SchoolController extends Controller
             'filters' => [
                 'search' => $search,
             ],
-            'teachers' => $teachers,
+            'teachers' => $this->schools->teacherOptions($user),
             'permissions' => [
                 'can_create' => $user->can('create', School::class),
             ],
-            'stats' => [
-                'total' => (clone $statsQuery)->count(),
-                'active' => (clone $statsQuery)->where('is_active', true)->count(),
-                'inactive' => (clone $statsQuery)->where('is_active', false)->count(),
-            ],
+            'stats' => $this->schools->statsFor($user),
         ]);
     }
 
@@ -106,12 +57,26 @@ class SchoolController extends Controller
     {
         Gate::authorize('create', School::class);
 
-        $school = DB::transaction(
-            fn (): School => School::create([
-                ...$request->validated(),
+        $data = $request->validated();
+        $logoPath = $request->hasFile('logo')
+            ? $request->file('logo')->store('schools/logos', 'public')
+            : null;
+
+        unset($data['logo']);
+
+        try {
+            $school = $this->schools->create([
+                ...$data,
+                'logo_path' => $logoPath,
                 'is_active' => false,
-            ])
-        );
+            ]);
+        } catch (Throwable $exception) {
+            if ($logoPath !== null) {
+                Storage::disk('public')->delete($logoPath);
+            }
+
+            throw $exception;
+        }
 
         return back()->with('toast', [
             'type' => 'success',
@@ -130,9 +95,19 @@ class SchoolController extends Controller
         $user = $request->user();
         $data = $request->validated();
 
+        $oldLogoPath = $school->logo_path;
+        $logoPath = $oldLogoPath;
+
+        if ($request->hasFile('logo')) {
+            $logoPath = $request->file('logo')->store('schools/logos', 'public');
+        } elseif ($request->boolean('remove_logo')) {
+            $logoPath = null;
+        }
+
         $updateData = [
             'name' => $data['name'] ?? $school->name,
             'address' => array_key_exists('address', $data) ? $data['address'] : $school->address,
+            'logo_path' => $logoPath,
         ];
 
         // Hanya administrator yang dapat mengubah kode, kepala sekolah, atau admin sekolah
@@ -148,7 +123,19 @@ class SchoolController extends Controller
             }
         }
 
-        $school->update($updateData);
+        try {
+            $this->schools->update($school, $updateData);
+        } catch (Throwable $exception) {
+            if ($logoPath !== $oldLogoPath && $logoPath !== null) {
+                Storage::disk('public')->delete($logoPath);
+            }
+
+            throw $exception;
+        }
+
+        if ($oldLogoPath !== null && $oldLogoPath !== $logoPath) {
+            Storage::disk('public')->delete($oldLogoPath);
+        }
 
         return back()->with('toast', [
             'type' => 'success',
@@ -165,7 +152,7 @@ class SchoolController extends Controller
     {
         Gate::authorize('toggleStatus', $school);
 
-        $school->update([
+        $this->schools->update($school, [
             'is_active' => ! $school->is_active,
         ]);
 
@@ -189,13 +176,13 @@ class SchoolController extends Controller
             return back()->with('toast', [
                 'type' => 'error',
                 'title' => 'Tidak Dapat Dihapus',
-                'description' => "Sekolah \"{$school->name}\" masih aktif. Nonaktifkan terlebih dahulu sebelum menghapus.",
+                'description' => "Sekolah \"{$school->name}\" masih aktif. Nonaktifkan terlebih dahulu sebelum menghapusnya.",
             ]);
         }
 
         $name = $school->name;
 
-        $school->delete();
+        $this->schools->delete($school);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -207,7 +194,7 @@ class SchoolController extends Controller
     /**
      * Transform a school into its frontend representation.
      *
-     * @return array{id: int, code: string, name: string, address: string|null, headmaster_id: int|null, admin_id: int|null, headmaster_name: string|null, admin_name: string|null, is_active: bool, can_edit: bool, can_delete: bool, can_toggle_status: bool}
+     * @return array{id: int, code: string, name: string, address: string|null, logo_url: string|null, headmaster_id: int|null, admin_id: int|null, headmaster_name: string|null, admin_name: string|null, is_active: bool, can_edit: bool, can_delete: bool, can_toggle_status: bool}
      */
     private function presentSchool(School $school, User $user): array
     {
@@ -216,6 +203,9 @@ class SchoolController extends Controller
             'code' => $school->code,
             'name' => $school->name,
             'address' => $school->address,
+            'logo_url' => $school->logo_path
+                ? Storage::disk('public')->url($school->logo_path)
+                : null,
             'headmaster_id' => $school->headmaster_id,
             'admin_id' => $school->admin_id,
             'headmaster_name' => $school->headmaster?->name,

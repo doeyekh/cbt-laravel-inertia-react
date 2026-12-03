@@ -7,6 +7,7 @@ use App\Models\School;
 use App\Models\SchoolClass;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -371,5 +372,40 @@ class ClassControllerTest extends TestCase
         $this->actingAs($headmaster)
             ->delete(route('admin.classes.destroy', $schoolClass))
             ->assertForbidden();
+    }
+
+    public function test_index_query_count_does_not_grow_with_class_count(): void
+    {
+        $activeAcademicYear = AcademicYear::factory()->create(['is_active' => true]);
+
+        SchoolClass::factory()->count(3)->create([
+            'academic_year_id' => $activeAcademicYear->id,
+        ]);
+        $queriesForFewClasses = $this->countIndexQueries();
+
+        SchoolClass::factory()->count(5)->create([
+            'academic_year_id' => $activeAcademicYear->id,
+        ]);
+        $queriesForManyClasses = $this->countIndexQueries();
+
+        $this->assertSame(
+            $queriesForFewClasses,
+            $queriesForManyClasses,
+            'Jumlah query halaman kelas tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+    }
+
+    private function countIndexQueries(): int
+    {
+        // Gunakan pengguna baru agar cache status pada model User tidak
+        // mengurangi jumlah query dan membuat perbandingan menyesatkan.
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.classes.index'))->assertOk();
+
+        return count(DB::getQueryLog());
     }
 }

@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\StudentRegistration;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -252,6 +253,50 @@ class ClassMemberControllerTest extends TestCase
         $this->actingAs($schoolAdmin)
             ->get(route('admin.class-members.index', $schoolClass))
             ->assertForbidden();
+    }
+
+    public function test_index_query_count_does_not_grow_with_member_count(): void
+    {
+        [$school, $academicYear, $schoolClass] = $this->createClassContext();
+
+        foreach (range(1, 3) as $index) {
+            $student = $this->createStudentWithRegistration($school, $academicYear, "Anggota {$index}", 'L');
+            ClassMember::factory()->forClass($schoolClass, $student)->create();
+        }
+
+        $queriesForFewMembers = $this->countIndexQueries($schoolClass);
+
+        foreach (range(1, 5) as $index) {
+            $student = $this->createStudentWithRegistration(
+                $school,
+                $academicYear,
+                "Tambahan {$index}",
+                $index % 2 === 0 ? 'P' : 'L'
+            );
+            ClassMember::factory()->forClass($schoolClass, $student)->create();
+        }
+
+        $queriesForManyMembers = $this->countIndexQueries($schoolClass);
+
+        $this->assertSame(
+            $queriesForFewMembers,
+            $queriesForManyMembers,
+            'Jumlah query halaman anggota kelas tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+    }
+
+    private function countIndexQueries(SchoolClass $schoolClass): int
+    {
+        // Gunakan pengguna baru agar cache status pada model User tidak
+        // mengurangi jumlah query dan membuat perbandingan menyesatkan.
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.class-members.index', $schoolClass))->assertOk();
+
+        return count(DB::getQueryLog());
     }
 
     /**

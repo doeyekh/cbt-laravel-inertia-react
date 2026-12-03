@@ -8,6 +8,7 @@ use App\Models\Subject;
 use App\Models\SubjectTeacher;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -208,5 +209,55 @@ class SubjectTeacherControllerTest extends TestCase
                 'teacher_id' => User::factory()->guru()->create()->id,
             ])
             ->assertForbidden();
+    }
+
+    public function test_update_rejects_assignment_from_another_class(): void
+    {
+        $schoolClass = SchoolClass::factory()->create();
+        $subjectTeacher = SubjectTeacher::factory()->create();
+        $originalTeacherId = $subjectTeacher->teacher_id;
+
+        $this->put(route('admin.subject-teachers.update', [
+            'schoolClass' => $schoolClass->id,
+            'subjectTeacher' => $subjectTeacher->id,
+        ]), [
+            'teacher_id' => User::factory()->guru()->create()->id,
+        ])->assertNotFound();
+
+        $this->assertSame($originalTeacherId, $subjectTeacher->fresh()->teacher_id);
+    }
+
+    public function test_index_query_count_does_not_grow_with_assignment_count(): void
+    {
+        $schoolClass = SchoolClass::factory()->create();
+        SubjectTeacher::factory()->count(3)->forClass($schoolClass)->create();
+
+        $queriesForFewAssignments = $this->countIndexQueries($schoolClass);
+
+        SubjectTeacher::factory()->count(4)->forClass($schoolClass)->create();
+
+        $queriesForManyAssignments = $this->countIndexQueries($schoolClass);
+
+        $this->assertSame(
+            $queriesForFewAssignments,
+            $queriesForManyAssignments,
+            'Jumlah query halaman pembelajaran tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+    }
+
+    private function countIndexQueries(SchoolClass $schoolClass): int
+    {
+        // Gunakan pengguna baru agar cache status pada model User tidak
+        // mengurangi jumlah query dan membuat perbandingan menyesatkan.
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.subject-teachers.index', [
+            'schoolClass' => $schoolClass->id,
+        ]))->assertOk();
+
+        return count(DB::getQueryLog());
     }
 }

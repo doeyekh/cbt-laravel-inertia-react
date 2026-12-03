@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'name',
     'code',
     'address',
+    'logo_path',
     'headmaster_id',
     'admin_id',
     'is_active',

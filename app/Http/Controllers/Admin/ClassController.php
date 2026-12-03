@@ -5,18 +5,20 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreClassRequest;
 use App\Http\Requests\Admin\UpdateClassRequest;
-use App\Models\AcademicYear;
-use App\Models\School;
 use App\Models\SchoolClass;
 use App\Models\User;
+use App\Repositories\Contracts\ClassRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class ClassController extends Controller
 {
+    public function __construct(
+        private readonly ClassRepositoryInterface $classes,
+    ) {}
+
     /**
      * Display a paginated listing of classes.
      */
@@ -28,56 +30,16 @@ class ClassController extends Controller
 
         $search = trim((string) $request->string('search'));
 
-        $activeAcademicYearId = (int) (AcademicYear::query()
-            ->where('is_active', true)
-            ->value('id')
-            ?? AcademicYear::query()->orderByDesc('code')->value('id'));
+        $activeAcademicYearId = $this->classes->activeAcademicYearId();
 
-        $classes = SchoolClass::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->where('academic_year_id', $activeAcademicYearId)
-            ->with(['school', 'academicYear'])
-            ->withCount('classMembers')
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('code', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%")
-                        ->orWhereHas('school', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('code', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('academicYear', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->orderByDesc('is_active')
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $classes = $this->classes
+            ->paginate($accessibleSchoolIds, $activeAcademicYearId, $search)
             ->through(fn (SchoolClass $schoolClass): array => $this->presentClass($schoolClass));
 
-        $totalClasses = SchoolClass::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->where('academic_year_id', $activeAcademicYearId)
-            ->count();
+        $stats = $this->classes->statsFor($accessibleSchoolIds, $activeAcademicYearId);
 
-        $activeCount = SchoolClass::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->where('academic_year_id', $activeAcademicYearId)
-            ->where('is_active', true)
-            ->count();
-
-        $academicYears = AcademicYear::query()
-            ->orderByDesc('is_active')
-            ->orderByDesc('code')
-            ->get(['id', 'code', 'name', 'semester', 'is_active']);
-
-        $schools = School::query()
-            ->whereIn('id', $accessibleSchoolIds)
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
+        $academicYears = $this->classes->academicYearOptions();
+        $schools = $this->classes->schoolOptions($accessibleSchoolIds);
 
         return Inertia::render('Classes/Index', [
             'title' => 'Manajemen Kelas',
@@ -88,9 +50,9 @@ class ClassController extends Controller
             'schools' => $schools,
             'academicYears' => $academicYears,
             'stats' => [
-                'total' => $totalClasses,
-                'active' => $activeCount,
-                'inactive' => $totalClasses - $activeCount,
+                'total' => $stats['total'],
+                'active' => $stats['active'],
+                'inactive' => $stats['inactive'],
             ],
         ]);
     }
@@ -102,20 +64,13 @@ class ClassController extends Controller
     {
         $this->authorizeClassManage($request->user());
 
-        $academicYearId = (int) (AcademicYear::query()
-            ->where('is_active', true)
-            ->value('id')
-            ?? AcademicYear::query()->orderByDesc('code')->value('id'));
-
-        $schoolClass = DB::transaction(
-            fn (): SchoolClass => SchoolClass::create([
-                'school_id' => $request->schoolId(),
-                'academic_year_id' => $academicYearId,
-                'code' => strtoupper((string) $request->validated('code')),
-                'name' => trim((string) $request->validated('name')),
-                'is_active' => false,
-            ])
-        );
+        $schoolClass = $this->classes->create([
+            'school_id' => $request->schoolId(),
+            'academic_year_id' => $this->classes->activeAcademicYearId(),
+            'code' => strtoupper((string) $request->validated('code')),
+            'name' => trim((string) $request->validated('name')),
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -131,7 +86,7 @@ class ClassController extends Controller
     {
         $this->authorizeClassManage($request->user());
 
-        $schoolClass->update([
+        $this->classes->update($schoolClass, [
             'code' => strtoupper((string) $request->validated('code')),
             'name' => trim((string) $request->validated('name')),
         ]);
@@ -152,7 +107,7 @@ class ClassController extends Controller
 
         $wasActive = $schoolClass->is_active;
 
-        $schoolClass->update([
+        $this->classes->update($schoolClass, [
             'is_active' => ! $wasActive,
         ]);
 
@@ -182,7 +137,7 @@ class ClassController extends Controller
 
         $name = $schoolClass->name;
 
-        $schoolClass->delete();
+        $this->classes->delete($schoolClass);
 
         return back()->with('toast', [
             'type' => 'success',

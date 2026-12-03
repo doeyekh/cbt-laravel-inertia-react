@@ -9,6 +9,7 @@ use App\Http\Requests\Admin\UpdateSubjectRequest;
 use App\Imports\SubjectsImport;
 use App\Models\Subject;
 use App\Models\User;
+use App\Repositories\Contracts\SubjectRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,10 @@ use Throwable;
 
 class SubjectController extends Controller
 {
+    public function __construct(
+        private readonly SubjectRepositoryInterface $subjects,
+    ) {}
+
     /**
      * Display a paginated listing of subjects.
      */
@@ -30,19 +35,12 @@ class SubjectController extends Controller
         $user = $request->user();
         $search = trim((string) $request->string('search'));
 
-        $subjectsPaginator = Subject::query()
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('code', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%");
-                });
-            })
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $subjectsPaginator = $this->subjects
+            ->paginate($search)
             ->through(fn (Subject $subject): array => $this->presentSubject($subject, $user));
 
-        $activeSubject = Subject::where('is_active', true)->first();
+        $activeSubject = $this->subjects->active();
+        $stats = $this->subjects->statsFor();
 
         return Inertia::render('Subjects/Index', [
             'title' => 'Manajemen Mata Pelajaran',
@@ -51,9 +49,9 @@ class SubjectController extends Controller
                 'search' => $search,
             ],
             'stats' => [
-                'total' => Subject::count(),
+                'total' => $stats['total'],
                 'active' => $activeSubject ? $this->presentSubject($activeSubject, $user) : null,
-                'inactive' => Subject::where('is_active', false)->count(),
+                'inactive' => $stats['inactive'],
             ],
             'permissions' => [
                 'can_create' => $user->can('create', Subject::class),
@@ -68,8 +66,9 @@ class SubjectController extends Controller
     public function store(StoreSubjectRequest $request): RedirectResponse
     {
         Gate::authorize('create', Subject::class);
+
         $subject = DB::transaction(
-            fn (): Subject => Subject::create([
+            fn (): Subject => $this->subjects->create([
                 ...$request->validated(),
                 'is_active' => false,
             ])
@@ -140,7 +139,7 @@ class SubjectController extends Controller
         Gate::authorize('update', $subject);
         $data = $request->validated();
 
-        $subject->update([
+        $subject = $this->subjects->update($subject, [
             'code' => $data['code'] ?? $subject->code,
             'name' => $data['name'] ?? $subject->name,
         ]);
@@ -156,16 +155,12 @@ class SubjectController extends Controller
      * Toggle the active status of the specified subject.
      * Lebih dari satu mata pelajaran boleh aktif sekaligus.
      */
-    public function toggleStatus(Request $request, $subjectId): RedirectResponse
+    public function toggleStatus(Subject $subject): RedirectResponse
     {
-        $subject = Subject::findOrFail($subjectId);
-
         Gate::authorize('toggleStatus', $subject);
 
-        $wasActive = $subject->is_active;
-
-        $subject->update([
-            'is_active' => ! $wasActive,
+        $this->subjects->update($subject, [
+            'is_active' => ! $subject->is_active,
         ]);
 
         $isActive = $subject->is_active;
@@ -185,7 +180,7 @@ class SubjectController extends Controller
         Gate::authorize('delete', $subject);
         $name = $subject->name;
 
-        $subject->delete();
+        $this->subjects->delete($subject);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -202,10 +197,7 @@ class SubjectController extends Controller
         $subjectIds = $request->validated('subject_ids');
 
         $deletedCount = DB::transaction(function () use ($subjectIds): ?int {
-            $subjects = Subject::query()
-                ->whereIn('id', $subjectIds)
-                ->lockForUpdate()
-                ->get();
+            $subjects = $this->subjects->lockByIds($subjectIds);
 
             if (
                 $subjects->count() !== count($subjectIds)
@@ -216,7 +208,7 @@ class SubjectController extends Controller
 
             $subjects->each(function (Subject $subject): void {
                 Gate::authorize('delete', $subject);
-                $subject->delete();
+                $this->subjects->delete($subject);
             });
 
             return $subjects->count();

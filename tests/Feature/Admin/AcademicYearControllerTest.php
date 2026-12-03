@@ -6,6 +6,7 @@ use App\Enums\AcademicYearSemester;
 use App\Models\AcademicYear;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -227,5 +228,34 @@ class AcademicYearControllerTest extends TestCase
         $this->assertDatabaseMissing('academic_years', [
             'id' => $academicYear->id,
         ]);
+    }
+
+    public function test_index_query_count_does_not_grow_with_academic_year_count(): void
+    {
+        AcademicYear::factory()->count(3)->create();
+        $queriesForFewAcademicYears = $this->countIndexQueries();
+
+        AcademicYear::factory()->count(5)->create();
+        $queriesForManyAcademicYears = $this->countIndexQueries();
+
+        $this->assertSame(
+            $queriesForFewAcademicYears,
+            $queriesForManyAcademicYears,
+            'Jumlah query halaman tahun pelajaran tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+    }
+
+    private function countIndexQueries(): int
+    {
+        // Gunakan pengguna baru agar cache status pada model User tidak
+        // mengurangi jumlah query dan membuat perbandingan menyesatkan.
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.academic-years.index'))->assertOk();
+
+        return count(DB::getQueryLog());
     }
 }

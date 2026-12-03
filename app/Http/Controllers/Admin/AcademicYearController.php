@@ -7,15 +7,19 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreAcademicYearRequest;
 use App\Http\Requests\Admin\UpdateAcademicYearRequest;
 use App\Models\AcademicYear;
+use App\Repositories\Contracts\AcademicYearRepositoryInterface;
 use Carbon\CarbonInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class AcademicYearController extends Controller
 {
+    public function __construct(
+        private readonly AcademicYearRepositoryInterface $academicYears,
+    ) {}
+
     /**
      * Display a paginated listing of academic years.
      */
@@ -23,23 +27,12 @@ class AcademicYearController extends Controller
     {
         $search = trim((string) $request->string('search'));
 
-        $academicYears = AcademicYear::query()
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('name', 'like', "%{$search}%")
-                        ->orWhere('code', 'like', "%{$search}%");
-                });
-            })
-            ->orderByDesc('is_active')
-            ->orderByDesc('code')
-            ->paginate(5)
-            ->withQueryString()
+        $academicYears = $this->academicYears
+            ->paginate($search)
             ->through(fn (AcademicYear $academicYear): array => $this->presentAcademicYear($academicYear));
 
-        $activeAcademicYear = AcademicYear::query()
-            ->where('is_active', true)
-            ->first();
-        $totalAcademicYears = AcademicYear::query()->count();
+        $activeAcademicYear = $this->academicYears->active();
+        $stats = $this->academicYears->statsFor();
 
         return Inertia::render('AcademicYears/Index', [
             'title' => 'Manajemen Tahun Pelajaran',
@@ -55,8 +48,8 @@ class AcademicYearController extends Controller
                 AcademicYearSemester::cases()
             ),
             'stats' => [
-                'total' => $totalAcademicYears,
-                'inactive' => $totalAcademicYears - ($activeAcademicYear ? 1 : 0),
+                'total' => $stats['total'],
+                'inactive' => $stats['inactive'],
                 'active' => $activeAcademicYear
                     ? $this->presentAcademicYear($activeAcademicYear)
                     : null,
@@ -69,12 +62,10 @@ class AcademicYearController extends Controller
      */
     public function store(StoreAcademicYearRequest $request): RedirectResponse
     {
-        $academicYear = DB::transaction(
-            fn (): AcademicYear => AcademicYear::query()->create([
-                ...$request->validated(),
-                'is_active' => false,
-            ])
-        );
+        $academicYear = $this->academicYears->create([
+            ...$request->validated(),
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -90,14 +81,9 @@ class AcademicYearController extends Controller
     {
         $period = $this->resolveAcademicPeriod(now());
 
-        $academicYear = AcademicYear::query()->firstOrCreate(
-            [
-                'name' => $period['name'],
-                'semester' => $period['semester']->value,
-            ],
-            [
-                'is_active' => false,
-            ]
+        $academicYear = $this->academicYears->firstOrCreateForPeriod(
+            $period['name'],
+            $period['semester'],
         );
 
         if (! $academicYear->wasRecentlyCreated) {
@@ -120,7 +106,7 @@ class AcademicYearController extends Controller
      */
     public function update(UpdateAcademicYearRequest $request, AcademicYear $academicYear): RedirectResponse
     {
-        DB::transaction(fn () => $academicYear->update($request->validated()));
+        $this->academicYears->update($academicYear, $request->validated());
 
         return back()->with('toast', [
             'type' => 'success',
@@ -134,7 +120,7 @@ class AcademicYearController extends Controller
      */
     public function toggleStatus(AcademicYear $academicYear): RedirectResponse
     {
-        $academicYear->update([
+        $this->academicYears->update($academicYear, [
             'is_active' => ! $academicYear->is_active,
         ]);
 
@@ -155,7 +141,7 @@ class AcademicYearController extends Controller
         $name = $academicYear->name;
         $semester = $academicYear->semester->label();
 
-        $academicYear->delete();
+        $this->academicYears->delete($academicYear);
 
         return back()->with('toast', [
             'type' => 'success',

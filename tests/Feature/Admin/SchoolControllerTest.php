@@ -5,6 +5,9 @@ namespace Tests\Feature\Admin;
 use App\Models\School;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -437,5 +440,103 @@ class SchoolControllerTest extends TestCase
         $this->actingAs($regularGuru)
             ->get(route('admin.schools.index'))
             ->assertForbidden();
+    }
+
+    public function test_store_accepts_logo_upload(): void
+    {
+        Storage::fake('public');
+
+        $this->post(route('admin.schools.store'), [
+            'code' => 'YAS-010',
+            'name' => 'Sekolah Berlogo',
+            'logo' => UploadedFile::fake()->image('logo.png'),
+        ])->assertRedirect();
+
+        $school = School::query()->where('code', 'YAS-010')->firstOrFail();
+
+        $this->assertNotNull($school->logo_path);
+        $this->assertStringStartsWith('schools/logos/', $school->logo_path);
+        Storage::disk('public')->assertExists($school->logo_path);
+    }
+
+    public function test_update_replaces_existing_logo(): void
+    {
+        Storage::fake('public');
+
+        $school = School::factory()->create(['logo_path' => 'schools/logos/old.png']);
+        Storage::disk('public')->put('schools/logos/old.png', 'old');
+
+        $this->post(route('admin.schools.update', $school), [
+            '_method' => 'PUT',
+            'logo' => UploadedFile::fake()->image('new.png'),
+        ])->assertRedirect();
+
+        $fresh = $school->fresh();
+
+        $this->assertNotSame('schools/logos/old.png', $fresh->logo_path);
+        Storage::disk('public')->assertMissing('schools/logos/old.png');
+        Storage::disk('public')->assertExists($fresh->logo_path);
+    }
+
+    public function test_update_can_remove_logo(): void
+    {
+        Storage::fake('public');
+
+        $school = School::factory()->create(['logo_path' => 'schools/logos/old.png']);
+        Storage::disk('public')->put('schools/logos/old.png', 'old');
+
+        $this->post(route('admin.schools.update', $school), [
+            '_method' => 'PUT',
+            'remove_logo' => true,
+        ])->assertRedirect();
+
+        $this->assertNull($school->fresh()->logo_path);
+        Storage::disk('public')->assertMissing('schools/logos/old.png');
+    }
+
+    public function test_index_exposes_school_logo_url(): void
+    {
+        Storage::fake('public');
+
+        $school = School::factory()->create(['logo_path' => 'schools/logos/logo.png']);
+        Storage::disk('public')->put('schools/logos/logo.png', 'logo');
+
+        $this->get(route('admin.schools.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where(
+                    'schools.data.0.logo_url',
+                    Storage::disk('public')->url('schools/logos/logo.png')
+                )
+            );
+    }
+
+    public function test_index_query_count_does_not_grow_with_school_count(): void
+    {
+        School::factory()->count(3)->create();
+        $queriesForFewSchools = $this->countIndexQueries();
+
+        School::factory()->count(5)->create();
+        $queriesForManySchools = $this->countIndexQueries();
+
+        $this->assertSame(
+            $queriesForFewSchools,
+            $queriesForManySchools,
+            'Jumlah query halaman sekolah tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+    }
+
+    private function countIndexQueries(): int
+    {
+        // Gunakan pengguna baru agar cache status pada model User tidak
+        // mengurangi jumlah query dan membuat perbandingan menyesatkan.
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.schools.index'))->assertOk();
+
+        return count(DB::getQueryLog());
     }
 }

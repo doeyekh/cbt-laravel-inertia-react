@@ -66,8 +66,23 @@ export default function SchoolTable({
                             </span>
                         </TableCell>
                         <TableCell>
-                            <div className="font-semibold text-on-surface text-sm">
-                                {item.name}
+                            <div className="flex items-center gap-3">
+                                <div className="w-9 h-9 rounded-lg border border-outline-variant/40 bg-surface-container-low flex items-center justify-center overflow-hidden shrink-0">
+                                    {item.logo_url ? (
+                                        <img
+                                            src={item.logo_url}
+                                            alt={`Logo ${item.name}`}
+                                            className="h-full w-full object-contain p-1"
+                                        />
+                                    ) : (
+                                        <span className="material-symbols-outlined text-on-surface-variant text-[18px]">
+                                            school
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="font-semibold text-on-surface text-sm">
+                                    {item.name}
+                                </div>
                             </div>
                         </TableCell>
                         <TableCell>

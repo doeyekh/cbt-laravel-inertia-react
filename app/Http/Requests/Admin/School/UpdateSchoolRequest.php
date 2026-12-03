@@ -46,6 +46,17 @@ class UpdateSchoolRequest extends FormRequest
                 'string',
                 'max:255',
             ],
+            'logo' => [
+                'sometimes',
+                'nullable',
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:2048',
+            ],
+            'remove_logo' => [
+                'sometimes',
+                'boolean',
+            ],
             'headmaster_id' => [
                 'sometimes',
                 'nullable',
@@ -80,6 +91,9 @@ class UpdateSchoolRequest extends FormRequest
             'code.regex' => 'Kode hanya boleh berisi huruf kapital, angka, dan tanda hubung.',
             'code.unique' => 'Kode sekolah sudah terdaftar.',
             'address.max' => 'Alamat maksimal 255 karakter.',
+            'logo.image' => 'Logo sekolah harus berupa gambar.',
+            'logo.mimes' => 'Logo sekolah harus berformat JPG, PNG, atau WEBP.',
+            'logo.max' => 'Ukuran logo sekolah maksimal 2 MB.',
             'headmaster_id.exists' => 'Kepala sekolah harus dipilih dari pengguna dengan role Guru.',
             'admin_id.exists' => 'Admin sekolah harus dipilih dari pengguna dengan role Guru.',
         ];

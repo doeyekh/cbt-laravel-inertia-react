@@ -8,6 +8,7 @@ import Badge from '@/Components/UI/Badge';
 import Pagination from '@/Components/UI/Pagination';
 import AcademicYearTable from './Components/AcademicYearTable';
 import AcademicYearModal from './Components/AcademicYearModal';
+import AcademicYearStats from './Components/AcademicYearStats';
 import DeleteConfirmation from '@/Components/UI/DeleteConfirmation';
 import ToastContainer from '@/Components/Layout/ToastContainer';
 import { useToast } from '@/Hooks/useToast';
@@ -33,6 +34,7 @@ export default function AcademicYearsIndex({ academicYears, filters, semesters, 
     const activeYear = stats?.active ?? null;
     const editingItem = rows.find((year) => year.id === editingId) ?? null;
     const deletingItem = rows.find((year) => year.id === deletingId) ?? null;
+
 
     useEffect(() => {
         if (skipInitialSearch.current) {
@@ -213,66 +215,7 @@ export default function AcademicYearsIndex({ academicYears, filters, semesters, 
                 </div>
 
                 {/* Stats Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Tahun Pelajaran
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.total ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-primary text-[24px]">
-                                    school
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Tahun Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1 truncate">
-                                    {activeYear ? activeYear.name : '-'}
-                                </h3>
-                                {activeYear && (
-                                    <p className="text-xs text-on-surface-variant font-body mt-0.5">
-                                        {activeYear.semester_label} - Kode {activeYear.code}
-                                    </p>
-                                )}
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-success/10 flex items-center justify-center shrink-0">
-                                <span className="material-symbols-outlined text-success text-[24px]">
-                                    check_circle
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Tidak Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.inactive ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-tertiary-container/30 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-tertiary text-[24px]">
-                                    history
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-                </div>
+                <AcademicYearStats stats={stats} />
 
                 {/* Table */}
                 <Card padding="p-0">

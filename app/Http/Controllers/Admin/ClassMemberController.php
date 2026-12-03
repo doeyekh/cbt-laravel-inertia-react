@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\Gender;
 use App\Enums\RegistrationStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreClassMemberRequest;
@@ -10,6 +9,7 @@ use App\Models\ClassMember;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\User;
+use App\Repositories\Contracts\ClassMemberRepositoryInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -20,6 +20,10 @@ use Inertia\Response;
 
 class ClassMemberController extends Controller
 {
+    public function __construct(
+        private readonly ClassMemberRepositoryInterface $classMembers,
+    ) {}
+
     /**
      * Display the students that belong to the given class.
      */
@@ -29,34 +33,12 @@ class ClassMemberController extends Controller
 
         $search = trim((string) $request->string('search'));
 
-        $baseQuery = ClassMember::query()->where('class_id', $schoolClass->id);
-
-        $totalMembers = (clone $baseQuery)->count();
-        $maleMembers = (clone $baseQuery)
-            ->whereHas('student', fn ($query) => $query->where('gender', Gender::LakiLaki->value))
-            ->count();
-
-        $members = $baseQuery
-            ->with([
-                'student.registrations' => fn ($query) => $query->where('school_id', $schoolClass->school_id),
-            ])
-            ->when($search !== '', function ($query) use ($search, $schoolClass): void {
-                $query->where(function ($query) use ($search, $schoolClass): void {
-                    $query->whereHas('student', function ($query) use ($search): void {
-                        $query->where('name', 'like', "%{$search}%")
-                            ->orWhere('nisn', 'like', "%{$search}%");
-                    })->orWhereHas('student.registrations', function ($query) use ($search, $schoolClass): void {
-                        $query->where('school_id', $schoolClass->school_id)
-                            ->where('nis', 'like', "%{$search}%");
-                    });
-                });
-            })
-            ->orderBy('id')
-            ->paginate(10)
-            ->withQueryString()
+        $members = $this->classMembers
+            ->paginateFor($schoolClass, $search)
             ->through(fn (ClassMember $member): array => $this->presentMember($member));
 
-        $schoolClass->load(['school', 'academicYear']);
+        $stats = $this->classMembers->statsFor($schoolClass);
+        $schoolClass = $this->classMembers->loadClassContext($schoolClass);
 
         return Inertia::render('ClassMembers/Index', [
             'title' => 'Anggota Kelas',
@@ -77,11 +59,7 @@ class ClassMemberController extends Controller
                 'search' => $search,
             ],
             'canManage' => $this->canManage($request->user()),
-            'stats' => [
-                'total' => $totalMembers,
-                'male' => $maleMembers,
-                'female' => $totalMembers - $maleMembers,
-            ],
+            'stats' => $stats,
         ]);
     }
 
@@ -98,30 +76,8 @@ class ClassMemberController extends Controller
             return response()->json(['data' => []]);
         }
 
-        $students = Student::query()
-            ->whereHas('registrations', function ($query) use ($schoolClass): void {
-                $query->where('school_id', $schoolClass->school_id)
-                    ->where('status', RegistrationStatus::Aktif->value);
-            })
-            ->whereDoesntHave('classMembers', function ($query) use ($schoolClass): void {
-                $query->where('academic_year_id', $schoolClass->academic_year_id);
-            })
-            ->where(function ($query) use ($search, $schoolClass): void {
-                $query->where('name', 'like', "%{$search}%")
-                    ->orWhere('nisn', 'like', "%{$search}%")
-                    ->orWhereHas('registrations', function ($query) use ($search, $schoolClass): void {
-                        $query->where('school_id', $schoolClass->school_id)
-                            ->where('nis', 'like', "%{$search}%");
-                    });
-            })
-            ->with([
-                'registrations' => fn ($query) => $query
-                    ->where('school_id', $schoolClass->school_id)
-                    ->where('status', RegistrationStatus::Aktif->value),
-            ])
-            ->orderBy('name')
-            ->limit(20)
-            ->get()
+        $students = $this->classMembers
+            ->availableStudents($schoolClass, $search)
             ->map(fn (Student $student): array => [
                 'id' => $student->id,
                 'nisn' => $student->nisn,
@@ -144,7 +100,7 @@ class ClassMemberController extends Controller
         $this->authorizeClassMemberManage($request->user(), $schoolClass);
 
         try {
-            ClassMember::create([
+            $this->classMembers->create([
                 'class_id' => $schoolClass->id,
                 'student_id' => $request->validated('student_id'),
                 'academic_year_id' => $schoolClass->academic_year_id,
@@ -173,7 +129,7 @@ class ClassMemberController extends Controller
             abort(404);
         }
 
-        $classMember->delete();
+        $this->classMembers->delete($classMember);
 
         return back()->with('toast', [
             'type' => 'success',
