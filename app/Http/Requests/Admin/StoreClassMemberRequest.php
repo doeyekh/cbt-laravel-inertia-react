@@ -7,6 +7,7 @@ use App\Models\ClassMember;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class StoreClassMemberRequest extends FormRequest
@@ -28,13 +29,29 @@ class StoreClassMemberRequest extends FormRequest
      */
     public function rules(): array
     {
+        if ($this->has('student_ids')) {
+            return [
+                'student_ids' => ['required', 'array', 'min:1'],
+                'student_ids.*' => [
+                    'required',
+                    'integer',
+                    'distinct',
+                    Rule::exists('students', 'id')->whereNull('deleted_at'),
+                ],
+            ];
+        }
+
         return [
-            'student_id' => ['required', 'integer', 'exists:students,id'],
+            'student_id' => [
+                'required',
+                'integer',
+                Rule::exists('students', 'id')->whereNull('deleted_at'),
+            ],
         ];
     }
 
     /**
-     * Add validation rules that depend on the class and the student's registration.
+     * Add validation rules that depend on the class and the students' registrations.
      *
      * @return array<int, callable>
      */
@@ -42,7 +59,7 @@ class StoreClassMemberRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
-                if ($validator->errors()->has('student_id')) {
+                if ($validator->errors()->isNotEmpty()) {
                     return;
                 }
 
@@ -52,32 +69,68 @@ class StoreClassMemberRequest extends FormRequest
                     return;
                 }
 
-                $studentId = (int) $this->input('student_id');
+                $usesBulk = $this->has('student_ids');
+                $errorKey = $usesBulk ? 'student_ids' : 'student_id';
+                $studentIds = $this->selectedStudentIds();
 
-                $hasActiveRegistration = Student::query()
-                    ->whereKey($studentId)
+                if ($studentIds === []) {
+                    return;
+                }
+
+                $eligibleStudentIds = Student::query()
+                    ->whereIn('id', $studentIds)
                     ->whereHas('registrations', function ($query) use ($schoolClass): void {
                         $query->where('school_id', $schoolClass->school_id)
                             ->where('status', RegistrationStatus::Aktif->value);
                     })
-                    ->exists();
+                    ->pluck('id')
+                    ->map(fn ($id): int => (int) $id)
+                    ->all();
 
-                if (! $hasActiveRegistration) {
-                    $validator->errors()->add('student_id', 'Siswa tidak memiliki registrasi aktif di sekolah kelas ini.');
+                $ineligibleIds = array_values(array_diff($studentIds, $eligibleStudentIds));
+
+                if ($ineligibleIds !== []) {
+                    $message = $usesBulk
+                        ? 'Siswa berikut tidak memiliki registrasi aktif di sekolah kelas ini: '.$this->studentNamesFor($ineligibleIds).'.'
+                        : 'Siswa tidak memiliki registrasi aktif di sekolah kelas ini.';
+
+                    $validator->errors()->add($errorKey, $message);
 
                     return;
                 }
 
-                $alreadyAssigned = ClassMember::query()
-                    ->where('student_id', $studentId)
+                $assignedStudentIds = ClassMember::query()
+                    ->whereIn('student_id', $studentIds)
                     ->where('academic_year_id', $schoolClass->academic_year_id)
-                    ->exists();
+                    ->pluck('student_id')
+                    ->map(fn ($id): int => (int) $id)
+                    ->all();
 
-                if ($alreadyAssigned) {
-                    $validator->errors()->add('student_id', 'Siswa sudah terdaftar di kelas lain pada tahun pelajaran ini.');
+                if ($assignedStudentIds !== []) {
+                    $message = $usesBulk
+                        ? 'Siswa berikut sudah terdaftar di kelas lain pada tahun pelajaran ini: '.$this->studentNamesFor($assignedStudentIds).'.'
+                        : 'Siswa sudah terdaftar di kelas lain pada tahun pelajaran ini.';
+
+                    $validator->errors()->add($errorKey, $message);
                 }
             },
         ];
+    }
+
+    /**
+     * Get the normalized list of selected student IDs.
+     *
+     * @return array<int, int>
+     */
+    public function selectedStudentIds(): array
+    {
+        if ($this->has('student_ids')) {
+            return array_values(array_unique(array_map('intval', $this->input('student_ids', []))));
+        }
+
+        $studentId = $this->input('student_id');
+
+        return $studentId !== null ? [(int) $studentId] : [];
     }
 
     /**
@@ -90,6 +143,26 @@ class StoreClassMemberRequest extends FormRequest
         return [
             'student_id.required' => 'Siswa wajib dipilih.',
             'student_id.exists' => 'Siswa tidak valid.',
+            'student_ids.required' => 'Pilih minimal satu siswa.',
+            'student_ids.array' => 'Daftar siswa tidak valid.',
+            'student_ids.min' => 'Pilih minimal satu siswa.',
+            'student_ids.*.integer' => 'Siswa tidak valid.',
+            'student_ids.*.distinct' => 'Siswa tidak boleh dipilih lebih dari sekali.',
+            'student_ids.*.exists' => 'Siswa tidak valid.',
         ];
+    }
+
+    /**
+     * Format student names for validation feedback.
+     *
+     * @param  array<int, int>  $studentIds
+     */
+    private function studentNamesFor(array $studentIds): string
+    {
+        return Student::query()
+            ->whereIn('id', $studentIds)
+            ->orderBy('name')
+            ->pluck('name')
+            ->implode(', ');
     }
 }

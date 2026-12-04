@@ -11,6 +11,7 @@ use App\Models\Subject;
 use App\Models\SubjectTeacher;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -777,6 +778,54 @@ class QuestionBankControllerTest extends TestCase
         ]))->assertSessionHasErrors('class_ids');
 
         $this->assertDatabaseCount('question_banks', 0);
+    }
+
+    public function test_index_query_count_does_not_grow_with_question_bank_count(): void
+    {
+        $examType = ExamType::factory()->create(['school_id' => $this->school->id]);
+
+        foreach (range(1, 2) as $index) {
+            $questionBank = QuestionBank::factory()->create([
+                'school_id' => $this->school->id,
+                'subject_id' => $this->subject->id,
+                'academic_year_id' => $this->academicYear->id,
+                'exam_type_id' => $examType->id,
+            ]);
+            $questionBank->classes()->sync([$this->schoolClass->id]);
+        }
+
+        $queriesForFew = $this->countIndexQueries();
+
+        foreach (range(1, 6) as $index) {
+            $questionBank = QuestionBank::factory()->create([
+                'school_id' => $this->school->id,
+                'subject_id' => $this->subject->id,
+                'academic_year_id' => $this->academicYear->id,
+                'exam_type_id' => $examType->id,
+            ]);
+            $questionBank->classes()->sync([$this->schoolClass->id]);
+        }
+
+        $queriesForMany = $this->countIndexQueries();
+
+        $this->assertSame(
+            $queriesForFew,
+            $queriesForMany,
+            'Jumlah query halaman bank soal tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+        $this->assertLessThanOrEqual(12, $queriesForMany);
+    }
+
+    private function countIndexQueries(): int
+    {
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.question-banks.index'))->assertOk();
+
+        return count(DB::getQueryLog());
     }
 
     /**

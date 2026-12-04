@@ -352,6 +352,19 @@ export default function ExamPackageShow({
                             </div>
                             <div>
                                 <p className="text-[11px] font-label font-semibold uppercase tracking-wider text-on-surface-variant">
+                                    PIC / Ketua Panitia
+                                </p>
+                                <p className="font-body text-sm text-on-surface mt-1">
+                                    {examPackage?.pic_name ?? '-'}
+                                </p>
+                                {examPackage?.pic_username && (
+                                    <p className="font-mono text-[11px] text-on-surface-variant">
+                                        {examPackage.pic_username}
+                                    </p>
+                                )}
+                            </div>
+                            <div>
+                                <p className="text-[11px] font-label font-semibold uppercase tracking-wider text-on-surface-variant">
                                     Periode
                                 </p>
                                 <p className="font-body text-sm text-on-surface mt-1">

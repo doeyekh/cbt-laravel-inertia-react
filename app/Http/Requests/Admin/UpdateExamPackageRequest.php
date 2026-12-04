@@ -3,8 +3,10 @@
 namespace App\Http\Requests\Admin;
 
 use App\Enums\ExamPackageStatus;
+use App\Enums\UserRole;
 use App\Models\ExamPackage;
 use App\Models\ExamType;
+use App\Models\School;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -27,9 +29,23 @@ class UpdateExamPackageRequest extends FormRequest
     public function rules(): array
     {
         $examPackage = $this->route('exam_package');
+        $schoolId = $examPackage instanceof ExamPackage ? (int) $examPackage->school_id : 0;
 
         return [
             'exam_type_id' => ['sometimes', 'required', 'integer', 'exists:exam_types,id'],
+            'pic_id' => [
+                'sometimes',
+                'required',
+                'integer',
+                Rule::exists('users', 'id')
+                    ->where('role', UserRole::Guru->value)
+                    ->where('is_active', true)
+                    ->where('school_id', $schoolId)
+                    ->whereNull('deleted_at')
+                    ->whereNotIn('id', School::query()
+                        ->whereNotNull('headmaster_id')
+                        ->select('headmaster_id')),
+            ],
             'code' => [
                 'sometimes',
                 'required',
@@ -118,6 +134,9 @@ class UpdateExamPackageRequest extends FormRequest
         return [
             'exam_type_id.required' => 'Jenis ujian wajib dipilih.',
             'exam_type_id.exists' => 'Jenis ujian tidak valid.',
+            'pic_id.required' => 'PIC / ketua panitia ujian wajib dipilih.',
+            'pic_id.integer' => 'PIC / ketua panitia ujian tidak valid.',
+            'pic_id.exists' => 'PIC harus dipilih dari guru aktif di sekolah ini dan bukan kepala sekolah.',
             'code.required' => 'Kode paket wajib diisi.',
             'code.max' => 'Kode paket maksimal 30 karakter.',
             'code.regex' => 'Kode hanya boleh berisi huruf kapital, angka, dan tanda hubung.',

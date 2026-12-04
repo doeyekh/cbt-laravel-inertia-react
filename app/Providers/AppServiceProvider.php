@@ -9,12 +9,20 @@ use App\Policies\SubjectPolicy;
 use App\Repositories\Contracts\AcademicYearRepositoryInterface;
 use App\Repositories\Contracts\ClassMemberRepositoryInterface;
 use App\Repositories\Contracts\ClassRepositoryInterface;
+use App\Repositories\Contracts\ExamPackageRepositoryInterface;
+use App\Repositories\Contracts\ExamTypeRepositoryInterface;
+use App\Repositories\Contracts\QuestionBankRepositoryInterface;
+use App\Repositories\Contracts\QuestionRepositoryInterface;
 use App\Repositories\Contracts\SchoolRepositoryInterface;
 use App\Repositories\Contracts\SubjectRepositoryInterface;
 use App\Repositories\Contracts\SubjectTeacherRepositoryInterface;
 use App\Repositories\EloquentAcademicYearRepository;
 use App\Repositories\EloquentClassMemberRepository;
 use App\Repositories\EloquentClassRepository;
+use App\Repositories\EloquentExamPackageRepository;
+use App\Repositories\EloquentExamTypeRepository;
+use App\Repositories\EloquentQuestionBankRepository;
+use App\Repositories\EloquentQuestionRepository;
 use App\Repositories\EloquentSchoolRepository;
 use App\Repositories\EloquentSubjectRepository;
 use App\Repositories\EloquentSubjectTeacherRepository;
@@ -34,7 +42,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(SchoolRepositoryInterface::class, EloquentSchoolRepository::class);
         $this->app->bind(SubjectRepositoryInterface::class, EloquentSubjectRepository::class);
         $this->app->bind(SubjectTeacherRepositoryInterface::class, EloquentSubjectTeacherRepository::class);
-        $this->app->bind(\App\Repositories\Contracts\ExamTypeRepositoryInterface::class, \App\Repositories\EloquentExamTypeRepository::class);
+        $this->app->bind(ExamTypeRepositoryInterface::class, EloquentExamTypeRepository::class);
+        $this->app->bind(ExamPackageRepositoryInterface::class, EloquentExamPackageRepository::class);
+        $this->app->bind(QuestionBankRepositoryInterface::class, EloquentQuestionBankRepository::class);
+        $this->app->bind(QuestionRepositoryInterface::class, EloquentQuestionRepository::class);
     }
 
     /**

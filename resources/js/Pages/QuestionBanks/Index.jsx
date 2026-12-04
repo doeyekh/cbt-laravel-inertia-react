@@ -11,6 +11,7 @@ import ToastContainer from '@/Components/Layout/ToastContainer';
 import { useToast } from '@/Hooks/useToast';
 import QuestionBankTable from './Components/QuestionBankTable';
 import QuestionBankModal from './Components/QuestionBankModal';
+import QuestionBankStats from './Components/QuestionBankStats';
 import { route } from '@/Utils/route';
 
 export default function QuestionBanksIndex({
@@ -222,79 +223,7 @@ export default function QuestionBanksIndex({
                     </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Bank Soal
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.total ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-primary text-[24px]">
-                                    inventory_2
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.active ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-success/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-success text-[24px]">
-                                    task_alt
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Nonaktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.inactive ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center">
-                                <span className="material-symbols-outlined text-on-surface-variant text-[24px]">
-                                    visibility_off
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Soal Dirancang
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {stats?.question_total ?? 0}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-tertiary-container/30 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-tertiary text-[24px]">
-                                    quiz
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-                </div>
+                <QuestionBankStats stats={stats} />
 
                 <Card padding="p-0">
                     <div className="px-6 py-4 bg-surface-container-low/60 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">

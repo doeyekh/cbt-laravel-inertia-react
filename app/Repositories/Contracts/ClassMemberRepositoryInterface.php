@@ -27,7 +27,7 @@ interface ClassMemberRepositoryInterface
      *
      * @return Collection<int, Student>
      */
-    public function availableStudents(SchoolClass $schoolClass, string $search): Collection;
+    public function availableStudents(SchoolClass $schoolClass, string $search = '', int $limit = 50): Collection;
 
     /**
      * Load the relations needed to present the given class.
@@ -40,6 +40,13 @@ interface ClassMemberRepositoryInterface
      * @param  array<string, mixed>  $attributes
      */
     public function create(array $attributes): ClassMember;
+
+    /**
+     * Add multiple students to the given class in a single transaction.
+     *
+     * @param  array<int, int>  $studentIds
+     */
+    public function createMany(SchoolClass $schoolClass, array $studentIds): int;
 
     /**
      * Delete a class member.

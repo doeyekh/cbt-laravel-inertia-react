@@ -68,7 +68,7 @@ export default function ClassMembersIndex({
     }, [flash, toast]);
 
     const handleBack = () => {
-        router.get(route('admin.classes.index'), { preserveScroll: true });
+        router.get(route('admin.classes.index'), {}, { preserveScroll: true });
     };
 
     const handlePageChange = (page) => {

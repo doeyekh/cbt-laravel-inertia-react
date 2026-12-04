@@ -87,15 +87,19 @@ export default function ClassesIndex({ classes, filters, schools, academicYears,
     };
 
     const handleOpenLearning = (item) => {
-        router.get(route('admin.subject-teachers.index', { schoolClass: item.id }), {
-            preserveScroll: true,
-        });
+        router.get(
+            route('admin.subject-teachers.index', { schoolClass: item.id }),
+            {},
+            { preserveScroll: true }
+        );
     };
 
     const handleOpenStudents = (item) => {
-        router.get(route('admin.class-members.index', { schoolClass: item.id }), {
-            preserveScroll: true,
-        });
+        router.get(
+            route('admin.class-members.index', { schoolClass: item.id }),
+            {},
+            { preserveScroll: true }
+        );
     };
 
     const handleCloseDelete = () => {

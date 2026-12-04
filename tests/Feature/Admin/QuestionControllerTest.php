@@ -14,8 +14,10 @@ use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\SubjectTeacher;
 use App\Models\User;
+use App\Repositories\Contracts\QuestionRepositoryInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -106,7 +108,7 @@ class QuestionControllerTest extends TestCase
             ],
         ]);
 
-        $sheet = $this->prepareQuestionSheet($this->questionBank);
+        $sheet = $this->prepareSheet();
 
         $this->assertSame([1, 2], array_column($sheet['questions'], 'number'));
         $this->assertSame(
@@ -125,7 +127,7 @@ class QuestionControllerTest extends TestCase
     {
         $this->storeQuestion();
 
-        $html = view('question.print', $this->prepareQuestionSheet($this->questionBank))->render();
+        $html = view('question.print', $this->prepareSheet())->render();
 
         $this->assertStringContainsString('Contoh soal pilihan ganda.', $html);
         $this->assertStringContainsString('Jawaban A', $html);
@@ -139,7 +141,7 @@ class QuestionControllerTest extends TestCase
                 .'<script>alert(1)</script>',
         ]);
 
-        $html = view('question.print', $this->prepareQuestionSheet($this->questionBank))->render();
+        $html = view('question.print', $this->prepareSheet())->render();
 
         $this->assertStringContainsString('<span class="math">x^2 + y^2 = z^2</span>', $html);
         $this->assertStringNotContainsString('math-node', $html);
@@ -1124,6 +1126,56 @@ class QuestionControllerTest extends TestCase
                 $this->payload()
             )
             ->assertForbidden();
+    }
+
+    public function test_index_query_count_does_not_grow_with_question_count(): void
+    {
+        $this->storeQuestion();
+
+        $queriesForFew = $this->countIndexQueries();
+
+        foreach ([2, 3] as $number) {
+            Question::factory()->create([
+                'question_bank_id' => $this->questionBank->id,
+                'school_id' => $this->school->id,
+                'subject_id' => $this->subject->id,
+                'exam_type_id' => $this->questionBank->exam_type_id,
+                'type' => QuestionType::PilihanGanda,
+                'number' => $number,
+            ]);
+        }
+
+        $queriesForMany = $this->countIndexQueries();
+
+        $this->assertSame(
+            $queriesForFew,
+            $queriesForMany,
+            'Jumlah query halaman soal tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+        $this->assertLessThanOrEqual(12, $queriesForMany);
+    }
+
+    private function countIndexQueries(): int
+    {
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.question-banks.questions.index', $this->questionBank))->assertOk();
+
+        return count(DB::getQueryLog());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function prepareSheet(): array
+    {
+        return $this->prepareQuestionSheet(
+            $this->questionBank,
+            app(QuestionRepositoryInterface::class)->allWithAnswers($this->questionBank),
+        );
     }
 
     /**

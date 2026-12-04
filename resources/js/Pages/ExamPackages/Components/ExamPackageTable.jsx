@@ -54,6 +54,7 @@ export default function ExamPackageTable({
             <TableHead>
                 <TableHeadCell className="w-12 text-center">No</TableHeadCell>
                 <TableHeadCell className="w-64">Paket Ujian</TableHeadCell>
+                <TableHeadCell className="w-48">PIC / Ketua Panitia</TableHeadCell>
                 <TableHeadCell className="w-52">Sekolah</TableHeadCell>
                 <TableHeadCell className="w-40">Tahun Pelajaran</TableHeadCell>
                 <TableHeadCell className="w-44">Jenis Ujian</TableHeadCell>
@@ -78,6 +79,16 @@ export default function ExamPackageTable({
                             <div className="mt-1 inline-flex rounded-lg bg-surface-container-low px-2 py-0.5 font-mono text-[10px] font-semibold text-on-surface-variant">
                                 {item.code}
                             </div>
+                        </TableCell>
+                        <TableCell>
+                            <div className="text-sm font-medium text-on-surface">
+                                {item.pic_name ?? '-'}
+                            </div>
+                            {item.pic_username && (
+                                <div className="text-[10px] font-mono text-on-surface-variant">
+                                    {item.pic_username}
+                                </div>
+                            )}
                         </TableCell>
                         <TableCell>
                             <div className="text-sm font-medium text-on-surface">

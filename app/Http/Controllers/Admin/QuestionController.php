@@ -15,6 +15,7 @@ use App\Models\QuestionBank;
 use App\Models\QuestionBlank;
 use App\Models\QuestionOption;
 use App\Models\QuestionPair;
+use App\Repositories\Contracts\QuestionRepositoryInterface;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\RedirectResponse;
@@ -33,6 +34,10 @@ class QuestionController extends Controller
     use PresentsQuestionBank;
     use SyncsQuestionAnswers;
 
+    public function __construct(
+        private readonly QuestionRepositoryInterface $questions,
+    ) {}
+
     /**
      * Display the question slots of the given question bank.
      */
@@ -40,6 +45,8 @@ class QuestionController extends Controller
     {
         $this->authorizeQuestionAccess($request->user());
         $this->authorizeRecordAccess($request->user(), $questionBank);
+
+        $questionBank = $this->questions->loadBankContext($questionBank);
 
         $typeFilter = QuestionType::tryFrom((string) $request->string('type'));
 
@@ -49,15 +56,7 @@ class QuestionController extends Controller
                 ?? QuestionType::cases()[0];
         }
 
-        $questions = $questionBank->questions()
-            ->where('type', $typeFilter->value)
-            ->with([
-                'options' => fn ($query) => $query->orderBy('order'),
-                'pairs' => fn ($query) => $query->orderBy('order'),
-                'blanks' => fn ($query) => $query->orderBy('order'),
-            ])
-            ->orderBy('number')
-            ->get();
+        $questions = $this->questions->forType($questionBank, $typeFilter);
 
         $slots = $this->buildSlots($questionBank, $typeFilter, $questions);
 
@@ -69,13 +68,7 @@ class QuestionController extends Controller
 
         $activeQuestion = $questions->firstWhere('number', $activeNumber);
 
-        $counts = [];
-
-        foreach (QuestionType::cases() as $type) {
-            $counts[$type->value] = $questionBank->questions()
-                ->where('type', $type->value)
-                ->count();
-        }
+        $counts = $this->questions->countsByType($questionBank);
 
         return Inertia::render('Questions/Index', [
             'title' => 'Soal '.$questionBank->name,
@@ -99,14 +92,9 @@ class QuestionController extends Controller
         $this->authorizeQuestionAccess($request->user());
         $this->authorizeRecordAccess($request->user(), $questionBank);
 
-        $questions = $questionBank->questions()
-            ->with([
-                'options' => fn ($query) => $query->orderBy('order'),
-                'pairs' => fn ($query) => $query->orderBy('order'),
-                'blanks' => fn ($query) => $query->orderBy('order'),
-            ])
-            ->orderBy('number')
-            ->get();
+        $questionBank = $this->questions->loadBankContext($questionBank);
+
+        $questions = $this->questions->allWithAnswers($questionBank);
 
         $grouped = [];
 
@@ -141,7 +129,9 @@ class QuestionController extends Controller
         $this->authorizeQuestionAccess($request->user());
         $this->authorizeRecordAccess($request->user(), $questionBank);
 
-        $sheet = $this->prepareQuestionSheet($questionBank);
+        $questionBank = $this->questions->loadBankContext($questionBank);
+
+        $sheet = $this->prepareQuestionSheet($questionBank, $this->questions->allWithAnswers($questionBank));
 
         $options = new Options;
         $options->set('isRemoteEnabled', false);
@@ -201,7 +191,7 @@ class QuestionController extends Controller
         $question = DB::transaction(function () use ($data, $questionBank, $request): Question {
             $type = QuestionType::from((string) $data['type']);
 
-            $question = Question::create([
+            $question = $this->questions->create([
                 'question_bank_id' => $questionBank->id,
                 'school_id' => $questionBank->school_id,
                 'subject_id' => $questionBank->subject_id,
@@ -246,7 +236,7 @@ class QuestionController extends Controller
         DB::transaction(function () use ($question, $data, $questionBank, $request): void {
             $type = QuestionType::from((string) $data['type']);
 
-            $question->update([
+            $this->questions->update($question, [
                 'type' => $type,
                 'number' => (int) $data['number'],
                 'body' => trim((string) $data['body']),
@@ -307,7 +297,7 @@ class QuestionController extends Controller
         $number = $question->number;
         $type = $question->type->label();
 
-        $question->delete();
+        $this->questions->delete($question);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -324,7 +314,7 @@ class QuestionController extends Controller
         $this->authorizeQuestionManage($request->user());
         $this->authorizeRecordAccess($request->user(), $questionBank);
 
-        $questions = $questionBank->questions()->with('options')->get();
+        $questions = $this->questions->allWithOptions($questionBank);
 
         if ($questions->isEmpty()) {
             return back()->with('toast', [
@@ -346,7 +336,7 @@ class QuestionController extends Controller
                     $this->deleteMedia($option->audio_path);
                 });
 
-                $question->delete();
+                $this->questions->delete($question);
                 $deleted++;
             }
         });

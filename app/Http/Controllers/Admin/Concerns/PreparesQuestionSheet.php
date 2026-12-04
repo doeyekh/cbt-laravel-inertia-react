@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin\Concerns;
 use App\Enums\QuestionType;
 use App\Models\Question;
 use App\Models\QuestionBank;
+use Illuminate\Support\Collection;
 
 trait PreparesQuestionSheet
 {
@@ -14,19 +15,11 @@ trait PreparesQuestionSheet
      * Soal disusun menjadi satu daftar berurutan dengan penomoran berurutan
      * (1, 2, 3, ...) tanpa pengelompokan per tipe.
      *
+     * @param  Collection<int, Question>  $questions
      * @return array<string, mixed>
      */
-    protected function prepareQuestionSheet(QuestionBank $questionBank): array
+    protected function prepareQuestionSheet(QuestionBank $questionBank, Collection $questions): array
     {
-        $questions = $questionBank->questions()
-            ->with([
-                'options' => fn ($query) => $query->orderBy('order'),
-                'pairs' => fn ($query) => $query->orderBy('order'),
-                'blanks' => fn ($query) => $query->orderBy('order'),
-            ])
-            ->orderBy('number')
-            ->get();
-
         $items = [];
         $number = 0;
         $totalScore = 0.0;

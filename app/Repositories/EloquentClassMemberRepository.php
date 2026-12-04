@@ -11,6 +11,7 @@ use App\Repositories\Contracts\ClassMemberRepositoryInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 
 class EloquentClassMemberRepository implements ClassMemberRepositoryInterface
 {
@@ -72,7 +73,7 @@ class EloquentClassMemberRepository implements ClassMemberRepositoryInterface
      *
      * @return Collection<int, Student>
      */
-    public function availableStudents(SchoolClass $schoolClass, string $search): Collection
+    public function availableStudents(SchoolClass $schoolClass, string $search = '', int $limit = 50): Collection
     {
         return Student::query()
             ->whereHas('registrations', function (Builder $query) use ($schoolClass): void {
@@ -82,13 +83,15 @@ class EloquentClassMemberRepository implements ClassMemberRepositoryInterface
             ->whereDoesntHave('classMembers', function (Builder $query) use ($schoolClass): void {
                 $query->where('academic_year_id', $schoolClass->academic_year_id);
             })
-            ->where(function (Builder $query) use ($search, $schoolClass): void {
-                $query->where('name', 'like', "%{$search}%")
-                    ->orWhere('nisn', 'like', "%{$search}%")
-                    ->orWhereHas('registrations', function (Builder $query) use ($search, $schoolClass): void {
-                        $query->where('school_id', $schoolClass->school_id)
-                            ->where('nis', 'like', "%{$search}%");
-                    });
+            ->when($search !== '', function (Builder $query) use ($search, $schoolClass): void {
+                $query->where(function (Builder $query) use ($search, $schoolClass): void {
+                    $query->where('name', 'like', "%{$search}%")
+                        ->orWhere('nisn', 'like', "%{$search}%")
+                        ->orWhereHas('registrations', function (Builder $query) use ($search, $schoolClass): void {
+                            $query->where('school_id', $schoolClass->school_id)
+                                ->where('nis', 'like', "%{$search}%");
+                        });
+                });
             })
             ->with([
                 'registrations' => fn ($query) => $query
@@ -96,7 +99,7 @@ class EloquentClassMemberRepository implements ClassMemberRepositoryInterface
                     ->where('status', RegistrationStatus::Aktif->value),
             ])
             ->orderBy('name')
-            ->limit(20)
+            ->limit($limit)
             ->get();
     }
 
@@ -116,6 +119,35 @@ class EloquentClassMemberRepository implements ClassMemberRepositoryInterface
     public function create(array $attributes): ClassMember
     {
         return ClassMember::query()->create($attributes);
+    }
+
+    /**
+     * Add multiple students to the given class in a single transaction.
+     *
+     * @param  array<int, int>  $studentIds
+     */
+    public function createMany(SchoolClass $schoolClass, array $studentIds): int
+    {
+        $uniqueStudentIds = array_values(array_unique(array_map('intval', $studentIds)));
+
+        if ($uniqueStudentIds === []) {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($schoolClass, $uniqueStudentIds): int {
+            $now = now();
+            $rows = array_map(fn (int $studentId): array => [
+                'class_id' => $schoolClass->id,
+                'student_id' => $studentId,
+                'academic_year_id' => $schoolClass->academic_year_id,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ], $uniqueStudentIds);
+
+            ClassMember::query()->insert($rows);
+
+            return count($rows);
+        });
     }
 
     /**

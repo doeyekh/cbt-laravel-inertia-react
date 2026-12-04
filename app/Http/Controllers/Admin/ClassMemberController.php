@@ -71,13 +71,14 @@ class ClassMemberController extends Controller
         $this->authorizeClassMemberAccess($request->user(), $schoolClass);
 
         $search = trim((string) $request->string('search'));
+        $showAll = $request->boolean('all');
 
-        if ($search === '') {
+        if ($search === '' && ! $showAll) {
             return response()->json(['data' => []]);
         }
 
         $students = $this->classMembers
-            ->availableStudents($schoolClass, $search)
+            ->availableStudents($schoolClass, $search, $showAll ? 100 : 50)
             ->map(fn (Student $student): array => [
                 'id' => $student->id,
                 'nisn' => $student->nisn,
@@ -93,28 +94,31 @@ class ClassMemberController extends Controller
     }
 
     /**
-     * Add a student to the given class.
+     * Add one or more students to the given class.
      */
     public function store(StoreClassMemberRequest $request, SchoolClass $schoolClass): RedirectResponse
     {
         $this->authorizeClassMemberManage($request->user(), $schoolClass);
 
+        $studentIds = $request->selectedStudentIds();
+        $errorKey = $request->has('student_ids') ? 'student_ids' : 'student_id';
+
         try {
-            $this->classMembers->create([
-                'class_id' => $schoolClass->id,
-                'student_id' => $request->validated('student_id'),
-                'academic_year_id' => $schoolClass->academic_year_id,
-            ]);
+            $addedCount = $this->classMembers->createMany($schoolClass, $studentIds);
         } catch (UniqueConstraintViolationException) {
             return back()
-                ->withErrors(['student_id' => 'Siswa sudah terdaftar di kelas lain pada tahun pelajaran ini.'])
+                ->withErrors([$errorKey => 'Sebagian atau seluruh siswa sudah terdaftar di kelas lain pada tahun pelajaran ini.'])
                 ->withInput();
         }
+
+        $description = $addedCount > 1
+            ? "{$addedCount} siswa telah dimasukkan ke anggota kelas."
+            : 'Siswa telah dimasukkan ke anggota kelas.';
 
         return back()->with('toast', [
             'type' => 'success',
             'title' => 'Siswa Ditambahkan',
-            'description' => 'Siswa telah dimasukkan ke anggota kelas.',
+            'description' => $description,
         ]);
     }
 

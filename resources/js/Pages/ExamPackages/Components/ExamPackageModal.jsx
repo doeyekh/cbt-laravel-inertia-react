@@ -19,6 +19,7 @@ const emptyForm = {
     school_id: '',
     academic_year_id: '',
     exam_type_id: '',
+    pic_id: '',
     code: '',
     name: '',
     description: '',
@@ -40,6 +41,7 @@ export default function ExamPackageModal({
     schools = [],
     academicYear = null,
     examTypes = [],
+    pics = [],
     statuses = [],
 }) {
     const { data, setData, post, put, processing, errors, clearErrors, setError } =
@@ -79,6 +81,16 @@ export default function ExamPackageModal({
         ? Boolean(selectedExamType.is_active)
         : true;
 
+    const availablePics = useMemo(
+        () =>
+            pics.filter(
+                (pic) =>
+                    !data.school_id ||
+                    String(pic.school_id) === String(data.school_id)
+            ),
+        [pics, data.school_id]
+    );
+
     useEffect(() => {
         if (!isOpen) {
             return;
@@ -95,6 +107,9 @@ export default function ExamPackageModal({
                       academic_year_id: academicYearValue,
                       exam_type_id: initialData.exam_type_id
                           ? String(initialData.exam_type_id)
+                          : '',
+                      pic_id: initialData.pic_id
+                          ? String(initialData.pic_id)
                           : '',
                       code: initialData.code ?? '',
                       name: initialData.name ?? '',
@@ -134,6 +149,17 @@ export default function ExamPackageModal({
         ) {
             setField('exam_type_id', '');
         }
+
+        if (
+            data.pic_id &&
+            !pics.some(
+                (pic) =>
+                    String(pic.id) === String(data.pic_id) &&
+                    String(pic.school_id) === String(value)
+            )
+        ) {
+            setField('pic_id', '');
+        }
     };
 
     const handleSubmit = (event) => {
@@ -153,6 +179,10 @@ export default function ExamPackageModal({
 
         if (!data.exam_type_id) {
             nextErrors.exam_type_id = 'Jenis ujian wajib dipilih.';
+        }
+
+        if (!data.pic_id) {
+            nextErrors.pic_id = 'PIC / ketua panitia ujian wajib dipilih.';
         }
 
         if (!code) {
@@ -288,28 +318,57 @@ export default function ExamPackageModal({
                     </div>
                 </div>
 
-                <div>
-                    <Select
-                        id="exam-package-exam-type"
-                        label="Jenis Ujian"
-                        value={data.exam_type_id}
-                        onChange={(event) => setField('exam_type_id', event.target.value)}
-                        error={errors.exam_type_id}
-                        placeholder="Pilih jenis ujian..."
-                        disabled={!data.school_id}
-                    >
-                        {availableExamTypes.map((examType) => (
-                            <option key={examType.id} value={String(examType.id)}>
-                                {examType.name} ({examType.code})
-                                {examType.is_active ? '' : ' - tidak aktif'}
-                            </option>
-                        ))}
-                    </Select>
-                    {data.school_id && availableExamTypes.length === 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <Select
+                            id="exam-package-exam-type"
+                            label="Jenis Ujian"
+                            value={data.exam_type_id}
+                            onChange={(event) => setField('exam_type_id', event.target.value)}
+                            error={errors.exam_type_id}
+                            placeholder="Pilih jenis ujian..."
+                            disabled={!data.school_id}
+                        >
+                            {availableExamTypes.map((examType) => (
+                                <option key={examType.id} value={String(examType.id)}>
+                                    {examType.name} ({examType.code})
+                                    {examType.is_active ? '' : ' - tidak aktif'}
+                                </option>
+                            ))}
+                        </Select>
+                        {data.school_id && availableExamTypes.length === 0 && (
+                            <p className="mt-1.5 text-[10px] font-body text-on-surface-variant">
+                                Tidak ada jenis ujian aktif untuk sekolah ini.
+                            </p>
+                        )}
+                    </div>
+
+                    <div>
+                        <Select
+                            id="exam-package-pic"
+                            label="PIC / Ketua Panitia Ujian"
+                            value={data.pic_id}
+                            onChange={(event) => setField('pic_id', event.target.value)}
+                            error={errors.pic_id}
+                            placeholder="Pilih guru..."
+                            disabled={!data.school_id}
+                        >
+                            {availablePics.map((pic) => (
+                                <option key={pic.id} value={String(pic.id)}>
+                                    {pic.name}
+                                    {pic.username ? ` (${pic.username})` : ''}
+                                </option>
+                            ))}
+                        </Select>
+                        {data.school_id && availablePics.length === 0 && (
+                            <p className="mt-1.5 text-[10px] font-body text-on-surface-variant">
+                                Tidak ada guru aktif yang dapat dipilih sebagai PIC.
+                            </p>
+                        )}
                         <p className="mt-1.5 text-[10px] font-body text-on-surface-variant">
-                            Tidak ada jenis ujian aktif untuk sekolah ini.
+                            Dipilih dari guru aktif sekolah ini, bukan kepala sekolah.
                         </p>
-                    )}
+                    </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

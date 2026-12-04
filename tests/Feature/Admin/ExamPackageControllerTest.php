@@ -15,6 +15,7 @@ use App\Models\Subject;
 use App\Models\User;
 use App\Services\ExamAccessTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -26,12 +27,15 @@ class ExamPackageControllerTest extends TestCase
 
     private AcademicYear $academicYear;
 
+    private User $pic;
+
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->academicYear = AcademicYear::factory()->active()->create();
         $this->school = School::factory()->create();
+        $this->pic = User::factory()->guru()->atSchool($this->school)->create();
         $this->actingAs(User::factory()->administrator()->create());
     }
 
@@ -48,6 +52,7 @@ class ExamPackageControllerTest extends TestCase
                 ->has('schools')
                 ->where('activeAcademicYear.id', $this->academicYear->id)
                 ->has('examTypes')
+                ->has('pics')
                 ->has('statuses')
                 ->has('stats')
             );
@@ -176,6 +181,27 @@ class ExamPackageControllerTest extends TestCase
             );
     }
 
+    public function test_index_exposes_only_active_non_headmaster_gurus_as_pic_options(): void
+    {
+        $activeGuru = User::factory()->guru()->atSchool($this->school)->create();
+        $inactiveGuru = User::factory()->guru()->atSchool($this->school)->inactive()->create();
+        $headmaster = User::factory()->guru()->atSchool($this->school)->create();
+        School::factory()->create(['headmaster_id' => $headmaster->id]);
+
+        $this->get(route('admin.exam-packages.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('pics', function ($pics) use ($activeGuru, $inactiveGuru, $headmaster): bool {
+                    $ids = collect($pics)->pluck('id');
+
+                    return $ids->contains($this->pic->id)
+                        && $ids->contains($activeGuru->id)
+                        && ! $ids->contains($inactiveGuru->id)
+                        && ! $ids->contains($headmaster->id);
+                })
+            );
+    }
+
     public function test_index_forbids_regular_guru(): void
     {
         $this->actingAs(User::factory()->guru()->create())
@@ -193,6 +219,9 @@ class ExamPackageControllerTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('ExamPackages/Show')
                 ->where('examPackage.id', $package->id)
+                ->where('examPackage.pic_id', $this->pic->id)
+                ->where('examPackage.pic_name', $this->pic->name)
+                ->where('examPackage.pic_username', $this->pic->username)
                 ->has('schedules', 1)
                 ->where('schedules.0.id', $schedule->id)
                 ->has('classes')
@@ -223,6 +252,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $this->academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Ganjil 2026/2027',
             'description' => 'Ujian tengah semester.',
@@ -235,6 +265,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $this->academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Ganjil 2026/2027',
             'status' => ExamPackageStatus::Draft->value,
@@ -250,6 +281,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $otherYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Ganjil',
             'start_date' => '2026-09-14',
@@ -274,6 +306,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $otherYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Ganjil',
             'start_date' => '2026-09-14',
@@ -293,6 +326,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS',
             'start_date' => '2026-09-19',
@@ -313,6 +347,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Lain',
             'start_date' => '2026-09-14',
@@ -334,6 +369,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Sekolah Sendiri',
             'start_date' => '2026-09-14',
@@ -353,6 +389,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $otherType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS',
             'start_date' => '2026-09-14',
@@ -373,6 +410,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Ganjil',
             'start_date' => '2026-09-14',
@@ -395,12 +433,65 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $this->school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-2026',
             'name' => 'PTS Ganjil',
             'start_date' => '2026-09-14',
             'end_date' => '2026-09-19',
             'status' => ExamPackageStatus::Aktif->value,
         ])->assertSessionHasErrors(['exam_type_id', 'status']);
+
+        $this->assertDatabaseCount('exam_packages', 0);
+    }
+
+    public function test_store_requires_a_pic(): void
+    {
+        $examType = ExamType::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+
+        $payload = $this->storePayload($examType);
+        unset($payload['pic_id']);
+
+        $this->post(route('admin.exam-packages.store'), $payload)
+            ->assertSessionHasErrors('pic_id');
+
+        $this->assertDatabaseCount('exam_packages', 0);
+    }
+
+    public function test_store_rejects_inactive_guru_as_pic(): void
+    {
+        $examType = ExamType::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+        $inactiveGuru = User::factory()->guru()->atSchool($this->school)->inactive()->create();
+
+        $this->post(route('admin.exam-packages.store'), $this->storePayload($examType, [
+            'pic_id' => $inactiveGuru->id,
+        ]))->assertSessionHasErrors('pic_id');
+
+        $this->assertDatabaseCount('exam_packages', 0);
+    }
+
+    public function test_store_rejects_headmaster_as_pic(): void
+    {
+        $examType = ExamType::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+        $headmaster = User::factory()->guru()->atSchool($this->school)->create();
+        $this->school->update(['headmaster_id' => $headmaster->id]);
+
+        $this->post(route('admin.exam-packages.store'), $this->storePayload($examType, [
+            'pic_id' => $headmaster->id,
+        ]))->assertSessionHasErrors('pic_id');
+
+        $this->assertDatabaseCount('exam_packages', 0);
+    }
+
+    public function test_store_rejects_guru_from_another_school_as_pic(): void
+    {
+        $examType = ExamType::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+        $otherGuru = User::factory()->guru()
+            ->atSchool(School::factory()->create())
+            ->create();
+
+        $this->post(route('admin.exam-packages.store'), $this->storePayload($examType, [
+            'pic_id' => $otherGuru->id,
+        ]))->assertSessionHasErrors('pic_id');
 
         $this->assertDatabaseCount('exam_packages', 0);
     }
@@ -412,12 +503,14 @@ class ExamPackageControllerTest extends TestCase
         $otherSchool = School::factory()->create();
         $academicYear = AcademicYear::factory()->create();
         $otherType = ExamType::factory()->create(['school_id' => $otherSchool->id, 'is_active' => true]);
+        $otherPic = User::factory()->guru()->atSchool($otherSchool)->create();
 
         $this->actingAs($schoolAdmin)
             ->post(route('admin.exam-packages.store'), [
                 'school_id' => $otherSchool->id,
                 'academic_year_id' => $academicYear->id,
                 'exam_type_id' => $otherType->id,
+                'pic_id' => $otherPic->id,
                 'code' => 'PTS-2026',
                 'name' => 'PTS',
                 'start_date' => '2026-09-14',
@@ -520,6 +613,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $otherSchool->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'code' => 'PTS-BARU',
             'name' => 'PTS Baru',
             'description' => 'Deskripsi baru.',
@@ -531,6 +625,7 @@ class ExamPackageControllerTest extends TestCase
         $package->refresh();
 
         $this->assertSame($this->school->id, $package->school_id);
+        $this->assertSame($this->pic->id, $package->pic_id);
         $this->assertSame('PTS-BARU', $package->code);
         $this->assertSame('PTS Baru', $package->name);
         $this->assertSame(ExamPackageStatus::Aktif, $package->status);
@@ -627,6 +722,70 @@ class ExamPackageControllerTest extends TestCase
         $this->assertDatabaseMissing('exam_schedules', ['id' => $schedule->id]);
     }
 
+    public function test_index_query_count_does_not_grow_with_exam_package_count(): void
+    {
+        $examType = ExamType::factory()->create([
+            'school_id' => $this->school->id,
+            'is_active' => true,
+        ]);
+
+        foreach (range(1, 3) as $index) {
+            $this->packageFor($this->school, examType: $examType);
+        }
+
+        $queriesForFewPackages = $this->countIndexQueries();
+
+        foreach (range(1, 5) as $index) {
+            $this->packageFor($this->school, examType: $examType);
+        }
+
+        $queriesForManyPackages = $this->countIndexQueries();
+
+        $this->assertSame(
+            $queriesForFewPackages,
+            $queriesForManyPackages,
+            'Jumlah query halaman paket ujian tidak boleh bertambah seiring jumlah data (N+1).'
+        );
+    }
+
+    /**
+     * Count the queries executed by the exam package index page.
+     */
+    private function countIndexQueries(): int
+    {
+        // Gunakan pengguna baru agar cache status pada model User tidak
+        // mengurangi jumlah query dan membuat perbandingan menyesatkan.
+        $this->actingAs(User::factory()->administrator()->create());
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->get(route('admin.exam-packages.index'))->assertOk();
+
+        return count(DB::getQueryLog());
+    }
+
+    /**
+     * Build a valid exam package store payload.
+     *
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function storePayload(ExamType $examType, array $overrides = []): array
+    {
+        return array_merge([
+            'school_id' => $this->school->id,
+            'academic_year_id' => $this->academicYear->id,
+            'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
+            'code' => 'PTS-2026',
+            'name' => 'PTS Ganjil',
+            'start_date' => '2026-09-14',
+            'end_date' => '2026-09-19',
+            'status' => ExamPackageStatus::Draft->value,
+        ], $overrides);
+    }
+
     private function packageFor(
         School $school,
         ?AcademicYear $academicYear = null,
@@ -641,6 +800,7 @@ class ExamPackageControllerTest extends TestCase
             'school_id' => $school->id,
             'academic_year_id' => $academicYear->id,
             'exam_type_id' => $examType->id,
+            'pic_id' => $this->pic->id,
             'start_date' => '2026-09-14',
             'end_date' => '2026-09-19',
             'status' => $status ?? ExamPackageStatus::Draft,

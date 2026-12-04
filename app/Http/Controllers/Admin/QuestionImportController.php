@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ImportQuestionsRequest;
 use App\Imports\QuestionsImport;
 use App\Models\QuestionBank;
+use App\Repositories\Contracts\QuestionRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -24,6 +25,10 @@ class QuestionImportController extends Controller
     use AuthorizesQuestionAccess;
     use PresentsQuestionBank;
 
+    public function __construct(
+        private readonly QuestionRepositoryInterface $questions,
+    ) {}
+
     /**
      * Display the question import page of the given question bank.
      */
@@ -31,6 +36,8 @@ class QuestionImportController extends Controller
     {
         $this->authorizeQuestionAccess($request->user());
         $this->authorizeRecordAccess($request->user(), $questionBank);
+
+        $questionBank = $this->questions->loadBankContext($questionBank);
 
         return Inertia::render('Questions/Import', [
             'title' => 'Import Soal '.$questionBank->name,

@@ -37,6 +37,11 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
+        $isAdministrator = $user?->isAdministrator() ?? false;
+        $isGuru = $user?->isGuru() ?? false;
+        $isHeadmaster = $user !== null && ! $isAdministrator && $user->isHeadmaster();
+        $isSchoolAdmin = $user !== null && ! $isAdministrator && $user->isSchoolAdmin();
+        $isRestrictedGuru = $isGuru && ! $isSchoolAdmin && ! $isHeadmaster;
 
         return [
             ...parent::share($request),
@@ -45,16 +50,16 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $user ? [
                     ...$user->toArray(),
-                    'is_administrator' => $user->isAdministrator(),
-                    'is_guru' => $user->isGuru(),
-                    'is_headmaster' => $user->isHeadmaster(),
-                    'is_school_admin' => $user->isSchoolAdmin(),
-                    'is_restricted_guru' => $user->isRestrictedGuru(),
-                    'can_access_school' => $user->isAdministrator() || $user->isHeadmaster() || $user->isSchoolAdmin(),
-                    'can_manage_question_banks' => $user->isAdministrator()
-                        || $user->isSchoolAdmin()
-                        || $user->isRestrictedGuru()
-                        || ($user->isGuru() && $user->hasActiveTeachingAssignments()),
+                    'is_administrator' => $isAdministrator,
+                    'is_guru' => $isGuru,
+                    'is_headmaster' => $isHeadmaster,
+                    'is_school_admin' => $isSchoolAdmin,
+                    'is_restricted_guru' => $isRestrictedGuru,
+                    'can_access_school' => $isAdministrator || $isHeadmaster || $isSchoolAdmin,
+                    'can_manage_question_banks' => $isAdministrator
+                        || $isSchoolAdmin
+                        || $isRestrictedGuru
+                        || ($isGuru && $user->hasActiveTeachingAssignments()),
                 ] : null,
             ],
             'flash' => [
