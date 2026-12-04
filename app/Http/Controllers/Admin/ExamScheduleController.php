@@ -11,18 +11,20 @@ use App\Http\Requests\Admin\UpdateExamScheduleRequest;
 use App\Models\ExamPackage;
 use App\Models\ExamParticipant;
 use App\Models\ExamSchedule;
-use App\Models\Room;
-use App\Models\Session;
 use App\Models\User;
+use App\Repositories\Contracts\ExamScheduleRepositoryInterface;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ExamScheduleController extends Controller
 {
+    public function __construct(
+        private readonly ExamScheduleRepositoryInterface $examSchedules,
+    ) {}
+
     /**
      * Store a newly created exam schedule.
      */
@@ -31,8 +33,9 @@ class ExamScheduleController extends Controller
         $this->authorizeScheduleManage($request->user());
         $this->authorizeRecordAccess($request->user(), $examPackage);
 
-        $examSchedule = DB::transaction(
-            fn(): ExamSchedule => $examPackage->schedules()->create($request->validated())
+        $examSchedule = $this->examSchedules->createForPackage(
+            $examPackage,
+            $request->validated(),
         );
 
         return back()->with('toast', [
@@ -54,7 +57,10 @@ class ExamScheduleController extends Controller
         $this->authorizeRecordAccess($request->user(), $examPackage);
         $this->ensureScheduleBelongsToPackage($examSchedule, $examPackage);
 
-        $examSchedule->update($request->validated());
+        $examSchedule = $this->examSchedules->update(
+            $examSchedule,
+            $request->validated(),
+        );
 
         return back()->with('toast', [
             'type' => 'success',
@@ -75,7 +81,7 @@ class ExamScheduleController extends Controller
         $this->authorizeRecordAccess($request->user(), $examPackage);
         $this->ensureScheduleBelongsToPackage($examSchedule, $examPackage);
 
-        $examSchedule->delete();
+        $this->examSchedules->delete($examSchedule);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -108,14 +114,17 @@ class ExamScheduleController extends Controller
             ? ExamScheduleStatus::Nonaktif
             : ExamScheduleStatus::Aktif;
 
-        $examSchedule->update(['status' => $nextStatus]);
+        $examSchedule = $this->examSchedules->update(
+            $examSchedule,
+            ['status' => $nextStatus],
+        );
 
-        $isActive = $nextStatus === ExamScheduleStatus::Aktif;
+        $isActive = $examSchedule->status === ExamScheduleStatus::Aktif;
 
         return back()->with('toast', [
             'type' => 'success',
             'title' => $isActive ? 'Jadwal Diaktifkan' : 'Jadwal Dinonaktifkan',
-            'description' => "Jadwal {$examSchedule->subject?->name} untuk {$examSchedule->schoolClass?->name} sekarang " . ($isActive ? 'aktif' : 'nonaktif') . '.',
+            'description' => "Jadwal {$examSchedule->subject?->name} untuk {$examSchedule->schoolClass?->name} sekarang ".($isActive ? 'aktif' : 'nonaktif').'.',
         ]);
     }
 
@@ -131,44 +140,40 @@ class ExamScheduleController extends Controller
 
         $data = $request->validated();
 
-        $sessionId = $data['session_id'] ?? null;
-        $roomId = $data['room_id'] ?? null;
+        $sessionId = isset($data['session_id']) ? (int) $data['session_id'] : null;
+        $roomId = isset($data['room_id']) ? (int) $data['room_id'] : null;
 
         $session = null;
         $room = null;
 
         if ($sessionId !== null) {
-            $session = Session::query()->find((int) $sessionId);
+            $session = $this->examSchedules->findSessionForSchool(
+                $sessionId,
+                (int) $examPackage->school_id,
+            );
 
-            if ($session === null || (int) $session->school_id !== (int) $examPackage->school_id) {
+            if ($session === null) {
                 return back()->withErrors(['session_id' => 'Sesi harus berasal dari sekolah paket ujian.']);
             }
         }
 
         if ($roomId !== null) {
-            $room = Room::query()->find((int) $roomId);
+            $room = $this->examSchedules->findRoomForSchool(
+                $roomId,
+                (int) $examPackage->school_id,
+            );
 
-            if ($room === null || (int) $room->school_id !== (int) $examPackage->school_id) {
+            if ($room === null) {
                 return back()->withErrors(['room_id' => 'Ruangan harus berasal dari sekolah paket ujian.']);
             }
         }
 
-        $attributes = [];
-
-        if ($sessionId !== null) {
-            $attributes['session_id'] = $sessionId;
-        }
-
-        if ($roomId !== null) {
-            $attributes['room_id'] = $roomId;
-        }
-
-        $count = DB::transaction(function () use ($examPackage, $data, $attributes): int {
-            return ExamSchedule::query()
-                ->where('exam_package_id', $examPackage->id)
-                ->whereIn('id', $data['schedule_ids'])
-                ->update($attributes);
-        });
+        $count = $this->examSchedules->bulkAssign(
+            $examPackage,
+            $data['schedule_ids'],
+            $sessionId,
+            $roomId,
+        );
 
         if ($count === 0) {
             return back()->withErrors([
@@ -189,7 +194,7 @@ class ExamScheduleController extends Controller
         return back()->with('toast', [
             'type' => 'success',
             'title' => 'Sesi dan Ruang Diperbarui',
-            'description' => "{$count} jadwal ujian telah diperbarui dengan " . implode(' dan ', $parts) . '.',
+            'description' => "{$count} jadwal ujian telah diperbarui dengan ".implode(' dan ', $parts).'.',
         ]);
     }
 
@@ -225,52 +230,32 @@ class ExamScheduleController extends Controller
         }
     }
 
-
+    /**
+     * Print the attendance list for the given schedule.
+     */
     public function printAttendance(Request $request, ExamSchedule $schedule): StreamedResponse
     {
         $this->authorizeScheduleManage($request->user());
 
-        // Load relasi yang diperlukan termasuk school lewat examPackage
-        $schedule->load([
-            'examPackage.school',
-            'examPackage.academicYear',
-            'examPackage.examType',
-            'subject',
-            'schoolClass',
-            'session',
-            'room',
-        ]);
+        $schedule = $this->examSchedules->loadForPrint($schedule);
 
         $this->authorizeRecordAccess(
             $request->user(),
-            $schedule->examPackage
+            $schedule->examPackage,
         );
 
-        // Ambil peserta berdasarkan room_id dan session_id dari jadwal
-        $participants = ExamParticipant::query()
-    ->where('school_id', $schedule->examPackage->school_id)
-    ->where('room_id', $schedule->room_id)
-    ->where('session_id', $schedule->session_id)
-    ->whereHas('student.classMembers', function ($query) use ($schedule) {
-        $query
-            ->where('class_id', $schedule->class_id)
-            ->where('academic_year_id', $schedule->examPackage->academic_year_id);
-    })
-    ->with('student')
-    ->orderBy('participant_number')
-    ->get()
-    ->map(function (ExamParticipant $participant): array {
-        return [
-            'username' => $participant->username ?? '-',
-            'participant_number' => $participant->participant_number ?? '-',
-            'name' => $participant->student?->name ?? '-',
-        ];
-    })
-    ->values()
-    ->all();
+        $participants = $this->examSchedules->participantsForPrint($schedule)
+            ->map(function (ExamParticipant $participant): array {
+                return [
+                    'username' => $participant->username ?? '-',
+                    'participant_number' => $participant->participant_number ?? '-',
+                    'name' => $participant->student?->name ?? '-',
+                ];
+            })
+            ->values()
+            ->all();
 
-        // Konfigurasi Dompdf (menyamakan dengan method cards)
-        $options = new Options();
+        $options = new Options;
         $options->set([
             'isRemoteEnabled' => false,
             'isHtml5ParserEnabled' => true,
@@ -286,7 +271,6 @@ class ExamScheduleController extends Controller
 
         $dompdf = new Dompdf($options);
 
-        // Render view Blade menjadi HTML
         $html = view('exam-packages.print-attendance', [
             'examPackage' => $schedule->examPackage,
             'schedule' => $schedule,
@@ -302,23 +286,22 @@ class ExamScheduleController extends Controller
         $canvas->page_text(
             30,
             $canvas->get_height() - 24,
-            'Daftar Hadir ' . ($schedule->examPackage->examType?->name ?? 'Ujian') . ' - ' . ($schedule->examPackage->school?->name ?? 'Sekolah'),
+            'Daftar Hadir '.($schedule->examPackage->examType?->name ?? 'Ujian').' - '.($schedule->examPackage->school?->name ?? 'Sekolah'),
             'dejavu',
             8,
             $color,
         );
 
-        
         $dompdf->render();
 
-        $filename = 'Daftar-Hadir-' . ($schedule->subject->name ?? 'Ujian') . '-' . now()->format('Ymd') . '.pdf';
+        $filename = 'Daftar-Hadir-'.($schedule->subject->name ?? 'Ujian').'-'.now()->format('Ymd').'.pdf';
 
         return response()->stream(
-            fn() => print($dompdf->output()),
+            fn () => print ($dompdf->output()),
             200,
             [
                 'Content-Type' => 'application/pdf',
-                'Content-Disposition' => 'inline; filename="' . $filename . '"',
+                'Content-Disposition' => 'inline; filename="'.$filename.'"',
             ]
         );
     }

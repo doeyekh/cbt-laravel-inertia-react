@@ -33,10 +33,12 @@ export default function ExamScheduleBulkModal({
     }, [isOpen]);
 
     const toggleSchedule = (id) => {
-        setSelectedIds((prev) =>
-            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-        );
-        setData('schedule_ids', setSelectedIds);
+        const next = selectedIds.includes(id)
+            ? selectedIds.filter((item) => item !== id)
+            : [...selectedIds, id];
+
+        setSelectedIds(next);
+        setData('schedule_ids', next);
     };
 
     const selectAll = (checked) => {
@@ -81,7 +83,7 @@ export default function ExamScheduleBulkModal({
                 </div>
                 <div className="min-w-0">
                     <h3 className="font-headline font-semibold text-on-surface text-lg leading-tight">
-                        Atur Sesi dan Ruang Secara Bersama
+                        Atur Ruang dan Sesi
                     </h3>
                     <p className="text-xs text-on-surface-variant font-body mt-0.5">
                         Pilih jadwal ujian, lalu tentukan sesi dan ruangan yang akan

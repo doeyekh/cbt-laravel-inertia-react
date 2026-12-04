@@ -90,6 +90,24 @@ class ExamScheduleControllerTest extends TestCase
         ]);
     }
 
+    public function test_store_creates_a_schedule_without_session_and_room(): void
+    {
+        $payload = $this->schedulePayload();
+        unset($payload['session_id'], $payload['room_id']);
+
+        $this->post($this->scheduleStoreUrl(), $payload)
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('exam_schedules', [
+            'exam_package_id' => $this->examPackage->id,
+            'class_id' => $this->schoolClass->id,
+            'subject_id' => $this->subject->id,
+            'session_id' => null,
+            'room_id' => null,
+        ]);
+    }
+
     public function test_store_rejects_class_from_another_school(): void
     {
         $otherClass = SchoolClass::factory()->create([

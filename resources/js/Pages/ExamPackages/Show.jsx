@@ -286,7 +286,7 @@ export default function ExamPackageShow({
                                     <span className="material-symbols-outlined text-[18px]">
                                         group_add
                                     </span>
-                                    Atur Sesi &amp; Ruang
+                                    Atur Ruang &amp; Sesi
                                 </Button>
                             </>
                         )}
@@ -480,8 +480,6 @@ export default function ExamPackageShow({
                 examPackage={examPackage}
                 classes={classes}
                 subjectsByClass={subjectsByClass}
-                sessions={sessions}
-                rooms={rooms}
             />
 
             <ExamScheduleBulkModal
