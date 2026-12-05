@@ -418,7 +418,7 @@ export default function AttendanceIndex({
                             </div>
                         </div>
 
-                        <div className="px-6 py-4">
+                        <div className="responsive-table overflow-x-auto px-6 py-4">
                             {rows.length === 0 ? (
                                 <div className="flex items-center justify-center py-12 text-xs text-on-surface-variant">
                                     Belum ada peserta terdaftar pada jadwal
@@ -444,22 +444,34 @@ export default function AttendanceIndex({
                                                 key={row.student_id}
                                                 className="hover:bg-surface-container-low/60 transition-colors"
                                             >
-                                                <td className="px-4 py-3 text-center font-mono">
+                                                <td
+                                                    data-label="No."
+                                                    className="px-4 py-3 text-center font-mono"
+                                                >
                                                     {index + 1}
                                                 </td>
-                                                <td className="px-4 py-3 font-semibold text-on-surface">
+                                                <td
+                                                    data-label="Nama Peserta"
+                                                    className="px-4 py-3 font-semibold text-on-surface"
+                                                >
                                                     {row.name}
                                                 </td>
-                                                <td className="px-4 py-3 text-center">
+                                                <td data-label="NISN" className="px-4 py-3 text-center">
                                                     {row.nisn ?? '-'}
                                                 </td>
-                                                <td className="px-4 py-3 text-center">
+                                                <td
+                                                    data-label="No. Peserta"
+                                                    className="px-4 py-3 text-center"
+                                                >
                                                     {row.participant_number}
                                                 </td>
-                                                <td className="px-4 py-3 text-center">
+                                                <td data-label="Kelas" className="px-4 py-3 text-center">
                                                     {row.class_name ?? '-'}
                                                 </td>
-                                                <td className="px-4 py-3 text-center">
+                                                <td
+                                                    data-label="Kredensial"
+                                                    className="px-4 py-3 text-center"
+                                                >
                                                     <Badge
                                                         variant={
                                                             row.has_credential
@@ -472,7 +484,10 @@ export default function AttendanceIndex({
                                                             : 'Belum'}
                                                     </Badge>
                                                 </td>
-                                                <td className="px-4 py-3 text-center">
+                                                <td
+                                                    data-label="Status Kehadiran"
+                                                    className="px-4 py-3 text-center"
+                                                >
                                                     <div className="flex items-center justify-center gap-2">
                                                         {statuses.map((status) => (
                                                             <label

@@ -8,6 +8,7 @@ import Table, {
     TableBody,
     TableRow,
     TableCell,
+    TableSelectAll,
 } from '@/Components/UI/Table';
 
 const statusVariant = (status) => {
@@ -58,9 +59,18 @@ export default function StudentTable({
     }
 
     return (
-        <Table>
-            <TableHead>
-                {selectable && (
+        <>
+            {selectable && (
+                <TableSelectAll
+                    checked={allSelected}
+                    indeterminate={selectedIds.length > 0 && !allSelected}
+                    onChange={onToggleAll}
+                    label="Pilih semua siswa"
+                />
+            )}
+            <Table>
+                <TableHead>
+                    {selectable && (
                     <TableHeadCell className="w-10 text-center">
                         <input
                             type="checkbox"
@@ -190,6 +200,7 @@ export default function StudentTable({
                     </TableRow>
                 ))}
             </TableBody>
-        </Table>
+            </Table>
+        </>
     );
 }

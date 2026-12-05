@@ -196,3 +196,96 @@ main > :last-child {
         font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
     }
 }
+
+/*
+ * Responsive tables: below the md breakpoint every table row becomes a card
+ * so data can be read without horizontal scrolling. Labels come from the
+ * table header through the data-label attribute set by Components/UI/Table.
+ */
+@media (max-width: 767px) {
+    .responsive-table {
+        overflow: visible;
+        padding: 0.75rem;
+    }
+
+    .responsive-table table {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .responsive-table thead {
+        display: none;
+    }
+
+    .responsive-table tbody {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+
+    .responsive-table tbody tr {
+        display: block;
+        overflow: hidden;
+        border: 1px solid
+            color-mix(in srgb, var(--color-outline-variant) 70%, transparent);
+        border-radius: 0.875rem;
+        background-color: var(--color-surface-container-lowest);
+        box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+    }
+
+    .responsive-table tbody td {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.75rem;
+        width: auto;
+        max-width: none;
+        padding: 0.625rem 0.875rem;
+        text-align: left;
+        white-space: normal;
+        border: 0;
+    }
+
+    .responsive-table tbody td + td {
+        border-top: 1px solid
+            color-mix(in srgb, var(--color-outline-variant) 45%, transparent);
+    }
+
+    .responsive-table tbody td::before {
+        content: attr(data-label);
+        flex: 0 0 38%;
+        max-width: 38%;
+        font-family: var(--font-label);
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.6;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--color-on-surface-variant);
+    }
+
+    .responsive-table tbody td:not([data-label])::before,
+    .responsive-table tbody td[data-label='']::before {
+        content: none;
+    }
+
+    .responsive-table tbody td[colspan],
+    .responsive-table tbody td[rowspan] {
+        display: block;
+        text-align: center;
+    }
+
+    .responsive-table tbody td[colspan]::before,
+    .responsive-table tbody td[rowspan]::before {
+        content: none;
+    }
+
+    /* The row number is redundant once each row is already a card. */
+    .responsive-table tbody td[data-label='No' i],
+    .responsive-table tbody td[data-label='No.' i],
+    .responsive-table tbody td[data-label='#' i] {
+        display: none;
+    }
+}

@@ -198,7 +198,7 @@ export default function BackupsIndex({ backups, settings, types }) {
                         </p>
                     </div>
 
-                    <div className="overflow-x-auto">
+                    <div className="responsive-table overflow-x-auto">
                         <table className="w-full text-left font-body text-sm">
                             <thead className="bg-surface-container-low/40 text-[11px] font-label uppercase tracking-wider text-on-surface-variant">
                                 <tr>
@@ -221,10 +221,13 @@ export default function BackupsIndex({ backups, settings, types }) {
 
                                 {rows.map((backup) => (
                                     <tr key={backup.filename} className="hover:bg-surface-container-low/40">
-                                        <td className="px-6 py-3 font-mono text-[11px] break-all text-on-surface">
+                                        <td
+                                            data-label="Nama Berkas"
+                                            className="px-6 py-3 font-mono text-[11px] break-all text-on-surface"
+                                        >
                                             {backup.filename}
                                         </td>
-                                        <td className="px-6 py-3">
+                                        <td data-label="Jenis" className="px-6 py-3">
                                             <span
                                                 className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-label font-semibold uppercase tracking-wider ${
                                                     backup.type === 'full'
@@ -235,16 +238,25 @@ export default function BackupsIndex({ backups, settings, types }) {
                                                 {backup.type_label ?? 'Database'}
                                             </span>
                                         </td>
-                                        <td className="px-6 py-3 text-on-surface-variant">
+                                        <td
+                                            data-label="Dibuat"
+                                            className="px-6 py-3 text-on-surface-variant"
+                                        >
                                             {formatDate(backup.created_at)}
                                         </td>
-                                        <td className="px-6 py-3 text-on-surface-variant">
+                                        <td
+                                            data-label="Ukuran"
+                                            className="px-6 py-3 text-on-surface-variant"
+                                        >
                                             {formatBytes(backup.size_bytes)}
                                         </td>
-                                        <td className="px-6 py-3 text-on-surface-variant uppercase">
+                                        <td
+                                            data-label="Koneksi"
+                                            className="px-6 py-3 text-on-surface-variant uppercase"
+                                        >
                                             {backup.connection}
                                         </td>
-                                        <td className="px-6 py-3">
+                                        <td data-label="Aksi" className="px-6 py-3">
                                             <div className="flex items-center justify-end gap-2">
                                                 <a
                                                     href={route('admin.backups.download', backup.filename)}

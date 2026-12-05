@@ -6,6 +6,7 @@ import Table, {
     TableBody,
     TableRow,
     TableCell,
+    TableSelectAll,
 } from '@/Components/UI/Table';
 
 export default function ExamParticipantTable({
@@ -60,9 +61,18 @@ export default function ExamParticipantTable({
     }
 
     return (
-        <Table>
-            <TableHead>
-                {selectable && (
+        <>
+            {selectable && (
+                <TableSelectAll
+                    checked={allSelected}
+                    indeterminate={someSelected}
+                    onChange={(event) => onToggleAll?.(event.target.checked)}
+                    label="Pilih semua peserta"
+                />
+            )}
+            <Table>
+                <TableHead>
+                    {selectable && (
                     <TableHeadCell className="w-12 text-center">
                         <input
                             ref={selectAllRef}
@@ -265,6 +275,7 @@ export default function ExamParticipantTable({
                     );
                 })}
             </TableBody>
-        </Table>
+            </Table>
+        </>
     );
 }

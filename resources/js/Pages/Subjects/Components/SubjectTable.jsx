@@ -7,6 +7,7 @@ import Table, {
     TableBody,
     TableRow,
     TableCell,
+    TableSelectAll,
 } from '@/Components/UI/Table';
 
 export default function SubjectTable({
@@ -45,9 +46,19 @@ export default function SubjectTable({
     }
 
     return (
-        <Table>
-            <TableHead>
-                {selectable && (
+        <>
+            {selectable && (
+                <TableSelectAll
+                    checked={allSelected}
+                    indeterminate={selectedIds.length > 0 && !allSelected}
+                    disabled={!subjects.some((item) => item.can_delete && !item.is_active)}
+                    onChange={onToggleAll}
+                    label="Pilih semua mata pelajaran"
+                />
+            )}
+            <Table>
+                <TableHead>
+                    {selectable && (
                     <TableHeadCell className="w-10 text-center">
                         <input
                             type="checkbox"
@@ -156,6 +167,7 @@ export default function SubjectTable({
                     </TableRow>
                 ))}
             </TableBody>
-        </Table>
+            </Table>
+        </>
     );
 }
