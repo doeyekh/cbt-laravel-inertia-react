@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Room;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -22,6 +23,8 @@ class StoreRoomRequest extends FormRequest
      */
     public function rules(): array
     {
+        $schoolId = (int) $this->input('school_id');
+
         return [
             'school_id' => [
                 'required',
@@ -56,6 +59,14 @@ class StoreRoomRequest extends FormRequest
                 'integer',
                 'min:1',
             ],
+            'pic_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('users', 'id')->whereIn(
+                    'id',
+                    Room::eligiblePicQuery($schoolId)->select('id')->toBase()
+                ),
+            ],
             'is_active' => ['boolean'],
         ];
     }
@@ -83,6 +94,8 @@ class StoreRoomRequest extends FormRequest
             'capacity.required' => 'Kapasitas wajib diisi.',
             'capacity.integer' => 'Kapasitas harus berupa angka.',
             'capacity.min' => 'Kapasitas minimal 1.',
+            'pic_id.integer' => 'PIC ruangan tidak valid.',
+            'pic_id.exists' => 'PIC harus dipilih dari guru aktif atau admin sekolah pada sekolah ini.',
             'is_active.boolean' => 'Status aktif tidak valid.',
         ];
     }

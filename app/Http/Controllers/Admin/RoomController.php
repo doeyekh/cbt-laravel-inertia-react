@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreRoomRequest;
 use App\Http\Requests\Admin\UpdateRoomRequest;
 use App\Models\Room;
-use App\Models\School;
 use App\Models\User;
+use App\Repositories\Contracts\RoomRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +16,10 @@ use Inertia\Response;
 
 class RoomController extends Controller
 {
+    public function __construct(
+        private readonly RoomRepositoryInterface $rooms,
+    ) {}
+
     /**
      * Display a paginated listing of rooms.
      */
@@ -32,55 +36,36 @@ class RoomController extends Controller
             $schoolFilter = 0;
         }
 
-        $baseQuery = Room::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->when($schoolFilter > 0, fn ($query) => $query->where('school_id', $schoolFilter));
-
-        $rooms = (clone $baseQuery)
-            ->with('school')
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('code', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%")
-                        ->orWhere('building', 'like', "%{$search}%")
-                        ->orWhereHas('school', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('code', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $rooms = $this->rooms
+            ->paginate($accessibleSchoolIds, [
+                'search' => $search,
+                'school_id' => $schoolFilter,
+            ])
             ->through(fn (Room $room): array => $this->presentRoom($room));
 
-        $totalRooms = (clone $baseQuery)->count();
-        $activeCount = (clone $baseQuery)->where('is_active', true)->count();
+        $schools = $this->rooms->schoolOptions($accessibleSchoolIds);
 
-        $activeRoom = (clone $baseQuery)
-            ->with('school')
-            ->where('is_active', true)
-            ->first();
-
-        $schools = School::query()
-            ->whereIn('id', $accessibleSchoolIds)
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
+        $pics = $this->rooms->picOptions($accessibleSchoolIds)
+            ->map(fn (User $pic): array => [
+                'id' => $pic->id,
+                'name' => $pic->name,
+                'username' => $pic->username,
+                'school_id' => $pic->school_id ?? $pic->adminOf?->id,
+            ])
+            ->values();
 
         return Inertia::render('Rooms/Index', [
             'title' => 'Manajemen Ruangan Ujian',
             'rooms' => $rooms,
             'schools' => $schools,
+            'pics' => $pics,
             'filters' => [
                 'search' => $search,
                 'school_id' => $schoolFilter > 0 ? $schoolFilter : null,
             ],
-            'stats' => [
-                'total' => $totalRooms,
-                'active' => $activeRoom ? $this->presentRoom($activeRoom) : null,
-                'inactive' => $totalRooms - $activeCount,
-            ],
+            'stats' => $this->rooms->statsFor($accessibleSchoolIds, [
+                'school_id' => $schoolFilter,
+            ]),
         ]);
     }
 
@@ -96,13 +81,14 @@ class RoomController extends Controller
         $this->authorizeSchoolAccess($request->user(), (int) $data['school_id']);
 
         $room = DB::transaction(
-            fn (): Room => Room::create([
+            fn (): Room => $this->rooms->create([
                 'school_id' => (int) $data['school_id'],
                 'code' => strtoupper(trim((string) $data['code'])),
                 'name' => trim((string) $data['name']),
                 'building' => trim((string) $data['building']),
                 'floor' => trim((string) $data['floor']),
                 'capacity' => (int) $data['capacity'],
+                'pic_id' => isset($data['pic_id']) ? (int) $data['pic_id'] : null,
                 'is_active' => false,
             ])
         );
@@ -124,12 +110,15 @@ class RoomController extends Controller
 
         $data = $request->validated();
 
-        $room->update([
+        $room = $this->rooms->update($room, [
             'code' => isset($data['code']) ? strtoupper(trim((string) $data['code'])) : $room->code,
             'name' => isset($data['name']) ? trim((string) $data['name']) : $room->name,
             'building' => isset($data['building']) ? trim((string) $data['building']) : $room->building,
             'floor' => isset($data['floor']) ? trim((string) $data['floor']) : $room->floor,
             'capacity' => $data['capacity'] ?? $room->capacity,
+            'pic_id' => array_key_exists('pic_id', $data)
+                ? (isset($data['pic_id']) ? (int) $data['pic_id'] : null)
+                : $room->pic_id,
             'is_active' => array_key_exists('is_active', $data) ? $data['is_active'] : $room->is_active,
         ]);
 
@@ -148,13 +137,13 @@ class RoomController extends Controller
     {
         $this->authorizeRoomManage($request->user());
 
-        $room = Room::findOrFail($roomId);
+        $room = $this->rooms->findOrFail((int) $roomId);
 
         $this->authorizeRecordAccess($request->user(), $room);
 
         $wasActive = $room->is_active;
 
-        $room->update([
+        $this->rooms->update($room, [
             'is_active' => ! $wasActive,
         ]);
 
@@ -177,7 +166,7 @@ class RoomController extends Controller
 
         $name = $room->name;
 
-        $room->delete();
+        $this->rooms->delete($room);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -233,7 +222,7 @@ class RoomController extends Controller
     /**
      * Transform a room into its frontend representation.
      *
-     * @return array{id: int, school_id: int|null, school_name: string|null, school_code: string|null, code: string, name: string, building: string, floor: string, capacity: int, is_active: bool}
+     * @return array{id: int, school_id: int|null, school_name: string|null, school_code: string|null, code: string, name: string, building: string, floor: string, capacity: int, pic_id: int|null, pic_name: string|null, pic_username: string|null, is_active: bool}
      */
     private function presentRoom(Room $room): array
     {
@@ -247,6 +236,9 @@ class RoomController extends Controller
             'building' => $room->building,
             'floor' => $room->floor,
             'capacity' => $room->capacity,
+            'pic_id' => $room->pic_id,
+            'pic_name' => $room->pic?->name,
+            'pic_username' => $room->pic?->username,
             'is_active' => (bool) $room->is_active,
         ];
     }

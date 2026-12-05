@@ -14,6 +14,7 @@ use App\Repositories\Contracts\ExamScheduleRepositoryInterface;
 use App\Repositories\Contracts\ExamTypeRepositoryInterface;
 use App\Repositories\Contracts\QuestionBankRepositoryInterface;
 use App\Repositories\Contracts\QuestionRepositoryInterface;
+use App\Repositories\Contracts\RoomRepositoryInterface;
 use App\Repositories\Contracts\SchoolRepositoryInterface;
 use App\Repositories\Contracts\SubjectRepositoryInterface;
 use App\Repositories\Contracts\SubjectTeacherRepositoryInterface;
@@ -25,6 +26,7 @@ use App\Repositories\EloquentExamScheduleRepository;
 use App\Repositories\EloquentExamTypeRepository;
 use App\Repositories\EloquentQuestionBankRepository;
 use App\Repositories\EloquentQuestionRepository;
+use App\Repositories\EloquentRoomRepository;
 use App\Repositories\EloquentSchoolRepository;
 use App\Repositories\EloquentSubjectRepository;
 use App\Repositories\EloquentSubjectTeacherRepository;
@@ -49,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(ExamScheduleRepositoryInterface::class, EloquentExamScheduleRepository::class);
         $this->app->bind(QuestionBankRepositoryInterface::class, EloquentQuestionBankRepository::class);
         $this->app->bind(QuestionRepositoryInterface::class, EloquentQuestionRepository::class);
+        $this->app->bind(RoomRepositoryInterface::class, EloquentRoomRepository::class);
     }
 
     /**

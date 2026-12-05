@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import Button from '@/Components/UI/Button';
@@ -11,9 +11,10 @@ import ToastContainer from '@/Components/Layout/ToastContainer';
 import { useToast } from '@/Hooks/useToast';
 import RoomTable from './Components/RoomTable';
 import RoomModal from './Components/RoomModal';
+import RoomStats from './Components/RoomStats';
 import { route } from '@/Utils/route';
 
-export default function RoomsIndex({ rooms, schools = [], filters, stats }) {
+export default function RoomsIndex({ rooms, schools = [], pics = [], filters, stats }) {
     const { flash, auth } = usePage().props;
     const { toasts, toast, dismiss } = useToast();
     const canManage = Boolean(auth?.user?.is_administrator || auth?.user?.is_school_admin);
@@ -149,11 +150,6 @@ export default function RoomsIndex({ rooms, schools = [], filters, stats }) {
         );
     };
 
-    const total = stats?.total ?? rooms?.total ?? 0;
-    const activeType = stats?.active ?? null;
-    const activeCount = activeType ? 1 : 0;
-    const inactiveCount = stats?.inactive ?? 0;
-
     return (
         <AppLayout>
             <div className="space-y-6 max-w-[1720px] mx-auto w-full">
@@ -169,7 +165,7 @@ export default function RoomsIndex({ rooms, schools = [], filters, stats }) {
                             Manajemen Ruangan Ujian
                         </h1>
                         <p className="text-sm text-on-surface-variant font-body">
-                            Kelola ruangan ujian, gedung, lantai, dan kapasitas.
+                            Kelola ruangan ujian, PIC, gedung, lantai, dan kapasitas.
                         </p>
                     </div>
 
@@ -184,61 +180,7 @@ export default function RoomsIndex({ rooms, schools = [], filters, stats }) {
                 </div>
 
                 {/* Stats Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Total Ruangan
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {total}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-primary text-[24px]">
-                                    meeting_room
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1 truncate">
-                                    {activeCount}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-success/10 flex items-center justify-center shrink-0">
-                                <span className="material-symbols-outlined text-success text-[24px]">
-                                    check_circle
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-
-                    <Card padding="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[11px] font-label uppercase tracking-wider text-on-surface-variant font-semibold">
-                                    Tidak Aktif
-                                </p>
-                                <h3 className="font-headline text-2xl font-bold text-on-surface mt-1">
-                                    {inactiveCount}
-                                </h3>
-                            </div>
-                            <div className="w-12 h-12 rounded-xl bg-tertiary-container/30 flex items-center justify-center">
-                                <span className="material-symbols-outlined text-tertiary text-[24px]">
-                                    history
-                                </span>
-                            </div>
-                        </div>
-                    </Card>
-                </div>
+                <RoomStats stats={stats} />
 
                 {/* Table */}
                 <Card padding="p-0">
@@ -308,6 +250,7 @@ export default function RoomsIndex({ rooms, schools = [], filters, stats }) {
                 mode={editingId ? 'edit' : 'create'}
                 initialData={editingItem}
                 schools={schools}
+                pics={pics}
             />
 
             <DeleteConfirmation

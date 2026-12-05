@@ -63,12 +63,17 @@ class RoomControllerTest extends TestCase
                 ->has('rooms.data', 1)
                 ->where('rooms.data.0.id', $room->id)
                 ->where('filters.school_id', $this->school->id)
+                ->where('stats.total', 1)
             );
     }
 
     public function test_index_includes_room_stats(): void
     {
-        $active = Room::factory()->create([
+        Room::factory()->create([
+            'school_id' => $this->school->id,
+            'is_active' => true,
+        ]);
+        Room::factory()->create([
             'school_id' => $this->school->id,
             'is_active' => true,
         ]);
@@ -80,11 +85,52 @@ class RoomControllerTest extends TestCase
         $this->get(route('admin.rooms.index'))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('stats.total', 2)
-                ->where('stats.active.id', $active->id)
-                ->where('stats.active.code', $active->code)
-                ->where('stats.active.name', $active->name)
-                ->where('stats.active.is_active', true)
+                ->where('stats.total', 3)
+                ->where('stats.active', 2)
+                ->where('stats.inactive', 1)
+            );
+    }
+
+    public function test_index_includes_pic_options_and_room_pic(): void
+    {
+        $guru = User::factory()->guru()->create([
+            'school_id' => $this->school->id,
+            'is_active' => true,
+        ]);
+        $room = Room::factory()->create([
+            'school_id' => $this->school->id,
+            'pic_id' => $guru->id,
+        ]);
+
+        $this->get(route('admin.rooms.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('rooms.data.0.id', $room->id)
+                ->where('rooms.data.0.pic_id', $guru->id)
+                ->where('rooms.data.0.pic_name', $guru->name)
+                ->where('rooms.data.0.pic_username', $guru->username)
+                ->where('pics.0.id', $guru->id)
+                ->where('pics.0.school_id', $this->school->id)
+            );
+    }
+
+    public function test_index_maps_a_school_admin_without_school_id_to_their_school(): void
+    {
+        $admin = User::factory()->administrator()->create([
+            'school_id' => null,
+            'is_active' => true,
+        ]);
+        $this->school->update(['admin_id' => $admin->id]);
+
+        $this->get(route('admin.rooms.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('pics', function ($pics) use ($admin): bool {
+                    return collect($pics)->contains(
+                        fn ($pic): bool => $pic['id'] === $admin->id
+                            && $pic['school_id'] === $this->school->id
+                    );
+                })
             );
     }
 
@@ -215,6 +261,112 @@ class RoomControllerTest extends TestCase
         ])->assertSessionHasErrors('capacity');
     }
 
+    public function test_store_accepts_an_active_guru_as_pic(): void
+    {
+        $guru = User::factory()->guru()->create([
+            'school_id' => $this->school->id,
+            'is_active' => true,
+        ]);
+
+        $this->post(route('admin.rooms.store'), [
+            'school_id' => $this->school->id,
+            'code' => 'RM01',
+            'name' => 'Test',
+            'building' => 'Gedung A',
+            'floor' => '1',
+            'capacity' => 40,
+            'pic_id' => $guru->id,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('rooms', [
+            'code' => 'RM01',
+            'pic_id' => $guru->id,
+        ]);
+    }
+
+    public function test_store_accepts_the_school_admin_as_pic(): void
+    {
+        $admin = User::factory()->administrator()->create([
+            'school_id' => null,
+            'is_active' => true,
+        ]);
+        $this->school->update(['admin_id' => $admin->id]);
+
+        $this->post(route('admin.rooms.store'), [
+            'school_id' => $this->school->id,
+            'code' => 'RM01',
+            'name' => 'Test',
+            'building' => 'Gedung A',
+            'floor' => '1',
+            'capacity' => 40,
+            'pic_id' => $admin->id,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('rooms', [
+            'code' => 'RM01',
+            'pic_id' => $admin->id,
+        ]);
+    }
+
+    public function test_store_accepts_an_administrator_assigned_to_the_school_as_pic(): void
+    {
+        $admin = User::factory()->administrator()->create([
+            'school_id' => $this->school->id,
+            'is_active' => true,
+        ]);
+
+        $this->post(route('admin.rooms.store'), [
+            'school_id' => $this->school->id,
+            'code' => 'RM01',
+            'name' => 'Test',
+            'building' => 'Gedung A',
+            'floor' => '1',
+            'capacity' => 40,
+            'pic_id' => $admin->id,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('rooms', [
+            'code' => 'RM01',
+            'pic_id' => $admin->id,
+        ]);
+    }
+
+    public function test_store_rejects_an_inactive_guru_as_pic(): void
+    {
+        $guru = User::factory()->guru()->inactive()->create([
+            'school_id' => $this->school->id,
+        ]);
+
+        $this->post(route('admin.rooms.store'), [
+            'school_id' => $this->school->id,
+            'code' => 'RM01',
+            'name' => 'Test',
+            'building' => 'Gedung A',
+            'floor' => '1',
+            'capacity' => 40,
+            'pic_id' => $guru->id,
+        ])->assertSessionHasErrors('pic_id');
+    }
+
+    public function test_store_rejects_a_guru_from_another_school_as_pic(): void
+    {
+        $otherSchool = School::factory()->create();
+        $guru = User::factory()->guru()->create([
+            'school_id' => $otherSchool->id,
+            'is_active' => true,
+        ]);
+
+        $this->post(route('admin.rooms.store'), [
+            'school_id' => $this->school->id,
+            'code' => 'RM01',
+            'name' => 'Test',
+            'building' => 'Gedung A',
+            'floor' => '1',
+            'capacity' => 40,
+            'pic_id' => $guru->id,
+        ])->assertSessionHasErrors('pic_id');
+    }
+
     public function test_headmaster_can_view_but_cannot_manage_rooms(): void
     {
         $headmaster = User::factory()->guru()->create();
@@ -304,6 +456,36 @@ class RoomControllerTest extends TestCase
             'floor' => '1',
             'capacity' => 40,
         ])->assertSessionHasErrors('code');
+    }
+
+    public function test_update_updates_and_clears_the_room_pic(): void
+    {
+        $guru = User::factory()->guru()->create([
+            'school_id' => $this->school->id,
+            'is_active' => true,
+        ]);
+        $room = Room::factory()->create([
+            'school_id' => $this->school->id,
+            'pic_id' => null,
+        ]);
+
+        $this->put(route('admin.rooms.update', $room), [
+            'pic_id' => $guru->id,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('rooms', [
+            'id' => $room->id,
+            'pic_id' => $guru->id,
+        ]);
+
+        $this->put(route('admin.rooms.update', $room), [
+            'pic_id' => null,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('rooms', [
+            'id' => $room->id,
+            'pic_id' => null,
+        ]);
     }
 
     public function test_destroy_deletes_room(): void

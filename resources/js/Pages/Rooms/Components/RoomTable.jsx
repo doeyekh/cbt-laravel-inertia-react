@@ -1,4 +1,3 @@
-import React from 'react';
 import Badge from '@/Components/UI/Badge';
 import RowActions from '@/Components/UI/RowActions';
 import Table, {
@@ -46,6 +45,7 @@ export default function RoomTable({
                 <TableHeadCell className="w-24">Kode</TableHeadCell>
                 <TableHeadCell className="w-56">Nama Ruangan</TableHeadCell>
                 <TableHeadCell className="w-56">Sekolah</TableHeadCell>
+                <TableHeadCell className="w-48">PIC</TableHeadCell>
                 <TableHeadCell className="w-40">Gedung</TableHeadCell>
                 <TableHeadCell className="w-20">Lantai</TableHeadCell>
                 <TableHeadCell className="w-24">Kapasitas</TableHeadCell>
@@ -79,6 +79,24 @@ export default function RoomTable({
                                 <div className="text-[10px] font-mono text-on-surface-variant">
                                     {item.school_code}
                                 </div>
+                            )}
+                        </TableCell>
+                        <TableCell>
+                            {item.pic_name ? (
+                                <div>
+                                    <div className="text-sm font-medium text-on-surface">
+                                        {item.pic_name}
+                                    </div>
+                                    {item.pic_username && (
+                                        <div className="text-[10px] font-mono text-on-surface-variant">
+                                            {item.pic_username}
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <span className="text-xs text-on-surface-variant">
+                                    -
+                                </span>
                             )}
                         </TableCell>
                         <TableCell>

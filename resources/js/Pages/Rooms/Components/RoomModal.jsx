@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useForm } from '@inertiajs/react';
 import { route } from '@/Utils/route';
 import Modal from '@/Components/UI/Modal';
@@ -13,6 +13,7 @@ const emptyForm = {
     building: '',
     floor: '',
     capacity: '',
+    pic_id: '',
 };
 
 const MAX_CODE_LENGTH = 20;
@@ -27,11 +28,22 @@ export default function RoomModal({
     mode = 'create',
     initialData = null,
     schools = [],
+    pics = [],
 }) {
     const { data, setData, post, put, processing, errors, clearErrors, setError } =
         useForm(emptyForm);
     const initialDataId = initialData?.id ?? null;
     const isEdit = mode === 'edit' && Boolean(initialData);
+
+    const availablePics = useMemo(
+        () =>
+            pics.filter(
+                (pic) =>
+                    !data.school_id ||
+                    String(pic.school_id) === String(data.school_id)
+            ),
+        [pics, data.school_id]
+    );
 
     useEffect(() => {
         if (!isOpen) {
@@ -50,6 +62,9 @@ export default function RoomModal({
                       building: initialData.building,
                       floor: initialData.floor,
                       capacity: initialData.capacity?.toString() ?? '',
+                      pic_id: initialData.pic_id
+                          ? String(initialData.pic_id)
+                          : '',
                   }
                 : {
                       ...emptyForm,
@@ -62,6 +77,21 @@ export default function RoomModal({
         setData(field, value);
         if (errors[field]) {
             clearErrors(field);
+        }
+    };
+
+    const handleSchoolChange = (value) => {
+        setField('school_id', value);
+
+        if (
+            data.pic_id &&
+            !pics.some(
+                (pic) =>
+                    String(pic.id) === String(data.pic_id) &&
+                    String(pic.school_id) === String(value)
+            )
+        ) {
+            setField('pic_id', '');
         }
     };
 
@@ -172,7 +202,7 @@ export default function RoomModal({
                         label="Sekolah"
                         value={data.school_id}
                         onChange={(event) =>
-                            setField('school_id', event.target.value)
+                            handleSchoolChange(event.target.value)
                         }
                         error={errors.school_id}
                         disabled={isEdit || schools.length === 0}
@@ -190,6 +220,37 @@ export default function RoomModal({
                         {isEdit
                             ? 'Sekolah tidak dapat diubah setelah data dibuat.'
                             : 'Ruangan ujian hanya berlaku untuk sekolah yang dipilih.'}
+                    </p>
+                </div>
+
+                <div>
+                    <Select
+                        id="room-pic"
+                        label="PIC Ruangan"
+                        value={data.pic_id}
+                        onChange={(event) =>
+                            setField('pic_id', event.target.value)
+                        }
+                        error={errors.pic_id}
+                        disabled={!data.school_id}
+                    >
+                        <option value="">Tanpa PIC</option>
+                        {availablePics.map((pic) => (
+                            <option key={pic.id} value={String(pic.id)}>
+                                {pic.name}
+                                {pic.username ? ` (${pic.username})` : ''}
+                            </option>
+                        ))}
+                    </Select>
+                    {data.school_id && availablePics.length === 0 && (
+                        <p className="mt-1.5 text-[10px] font-body text-on-surface-variant">
+                            Tidak ada guru aktif atau admin sekolah yang dapat
+                            dipilih.
+                        </p>
+                    )}
+                    <p className="mt-1.5 text-[10px] font-body text-on-surface-variant">
+                        Dipilih dari guru aktif atau admin sekolah pada sekolah
+                        ini.
                     </p>
                 </div>
 
