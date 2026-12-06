@@ -23,12 +23,11 @@ class EloquentExamTypeRepository implements ExamTypeRepositoryInterface
             ->when($schoolId > 0, fn (Builder $query): Builder => $query->where('school_id', $schoolId));
     }
 
-    public function paginateForSchools(
-        array $accessibleSchoolIds,
-        string $search = '',
-        int $schoolId = 0,
-        int $perPage = 5
-    ): LengthAwarePaginator {
+    public function paginate(array $accessibleSchoolIds, array $filters = [], int $perPage = 5): LengthAwarePaginator
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+        $schoolId = (int) ($filters['school_id'] ?? 0);
+
         return $this->baseQuery($accessibleSchoolIds, $schoolId)
             ->with('school:id,name,code,is_active')
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -47,9 +46,10 @@ class EloquentExamTypeRepository implements ExamTypeRepositoryInterface
             ->withQueryString();
     }
 
-    
-    public function getSummaryStats(array $accessibleSchoolIds, int $schoolId = 0): array
+    public function statsFor(array $accessibleSchoolIds, array $filters = []): array
     {
+        $schoolId = (int) ($filters['school_id'] ?? 0);
+
         $summary = $this->baseQuery($accessibleSchoolIds, $schoolId)
             ->selectRaw('COUNT(*) as total_count, COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) as active_count')
             ->first();
@@ -66,7 +66,7 @@ class EloquentExamTypeRepository implements ExamTypeRepositoryInterface
         ];
     }
 
-    public function getAccessibleSchools(array $accessibleSchoolIds): Collection
+    public function schoolOptions(array $accessibleSchoolIds): Collection
     {
         return School::query()
             ->whereIn('id', $accessibleSchoolIds)
@@ -74,7 +74,7 @@ class EloquentExamTypeRepository implements ExamTypeRepositoryInterface
             ->get(['id', 'name', 'code', 'is_active']);
     }
 
-    public function findOrFailById(int $examTypeId): ExamType
+    public function findOrFail(int $examTypeId): ExamType
     {
         return ExamType::query()->findOrFail($examTypeId);
     }

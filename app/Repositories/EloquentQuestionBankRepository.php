@@ -164,7 +164,7 @@ class EloquentQuestionBankRepository implements QuestionBankRepositoryInterface
      *
      * @return Collection<int, School>
      */
-    public function allSchools(): Collection
+    public function allSchoolOptions(): Collection
     {
         return School::query()
             ->whereNull('deleted_at')

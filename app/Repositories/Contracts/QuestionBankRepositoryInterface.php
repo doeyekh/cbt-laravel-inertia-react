@@ -82,7 +82,7 @@ interface QuestionBankRepositoryInterface
      *
      * @return Collection<int, School>
      */
-    public function allSchools(): Collection;
+    public function allSchoolOptions(): Collection;
 
     /**
      * Get selectable schools for the question bank filters and forms.

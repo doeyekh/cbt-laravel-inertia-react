@@ -67,12 +67,10 @@ class SubjectController extends Controller
     {
         Gate::authorize('create', Subject::class);
 
-        $subject = DB::transaction(
-            fn (): Subject => $this->subjects->create([
-                ...$request->validated(),
-                'is_active' => false,
-            ])
-        );
+        $subject = $this->subjects->create([
+            ...$request->validated(),
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',

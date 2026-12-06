@@ -35,11 +35,16 @@ class ExamTypeController extends Controller
         }
 
         $examTypesPaginator = $this->examTypes
-            ->paginateForSchools($accessibleSchoolIds, $search, $schoolFilter, 5)
+            ->paginate($accessibleSchoolIds, [
+                'search' => $search,
+                'school_id' => $schoolFilter,
+            ])
             ->through(fn (ExamType $examType): array => $this->presentExamType($examType));
 
-        $stats = $this->examTypes->getSummaryStats($accessibleSchoolIds, $schoolFilter);
-        $schools = $this->examTypes->getAccessibleSchools($accessibleSchoolIds);
+        $stats = $this->examTypes->statsFor($accessibleSchoolIds, [
+            'school_id' => $schoolFilter,
+        ]);
+        $schools = $this->examTypes->schoolOptions($accessibleSchoolIds);
 
         return Inertia::render('ExamTypes/Index', [
             'title' => 'Manajemen Jenis Ujian',
@@ -114,7 +119,7 @@ class ExamTypeController extends Controller
     {
         $this->authorizeExamManage($request->user());
 
-        $examType = $this->examTypes->findOrFailById($examTypeId);
+        $examType = $this->examTypes->findOrFail($examTypeId);
 
         $this->authorizeRecordAccess($request->user(), $examType);
 

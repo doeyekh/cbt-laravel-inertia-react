@@ -39,7 +39,7 @@ class QuestionBankController extends Controller
         ]);
 
         if ($user->isAdministrator()) {
-            $schools = $this->questionBanks->allSchools();
+            $schools = $this->questionBanks->allSchoolOptions();
             $accessibleSchoolIds = $schools->pluck('id')->map(fn ($id): int => (int) $id)->all();
         } else {
             $accessibleSchoolIds = $user->accessibleSchoolIds();

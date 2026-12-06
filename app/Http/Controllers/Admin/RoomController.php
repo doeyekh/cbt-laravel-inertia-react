@@ -10,7 +10,6 @@ use App\Models\User;
 use App\Repositories\Contracts\RoomRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -80,18 +79,16 @@ class RoomController extends Controller
 
         $this->authorizeSchoolAccess($request->user(), (int) $data['school_id']);
 
-        $room = DB::transaction(
-            fn (): Room => $this->rooms->create([
-                'school_id' => (int) $data['school_id'],
-                'code' => strtoupper(trim((string) $data['code'])),
-                'name' => trim((string) $data['name']),
-                'building' => trim((string) $data['building']),
-                'floor' => trim((string) $data['floor']),
-                'capacity' => (int) $data['capacity'],
-                'pic_id' => isset($data['pic_id']) ? (int) $data['pic_id'] : null,
-                'is_active' => false,
-            ])
-        );
+        $room = $this->rooms->create([
+            'school_id' => (int) $data['school_id'],
+            'code' => strtoupper(trim((string) $data['code'])),
+            'name' => trim((string) $data['name']),
+            'building' => trim((string) $data['building']),
+            'floor' => trim((string) $data['floor']),
+            'capacity' => (int) $data['capacity'],
+            'pic_id' => isset($data['pic_id']) ? (int) $data['pic_id'] : null,
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
