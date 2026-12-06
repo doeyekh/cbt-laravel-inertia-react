@@ -3,19 +3,14 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\AcademicYear;
 use App\Models\ClassMember;
 use App\Models\ExamParticipant;
 use App\Models\ExamSchedule;
-use App\Models\ExamType;
-use App\Models\School;
-use App\Models\SchoolClass;
-use App\Models\Subject;
 use App\Models\SubjectTeacher;
 use App\Models\User;
+use App\Repositories\Contracts\ExamAdministrationRepositoryInterface;
 use Dompdf\Dompdf;
 use Dompdf\Options;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Inertia\Inertia;
@@ -26,6 +21,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ExamAdministrationController extends Controller
 {
+    public function __construct(
+        private readonly ExamAdministrationRepositoryInterface $examAdministration,
+    ) {}
+
     /**
      * Display the exam administration download page.
      */
@@ -37,43 +36,15 @@ class ExamAdministrationController extends Controller
             ? [$lockedSchoolId]
             : $user->accessibleSchoolIds();
 
-        $school = School::query()
-            ->whereIn('id', $schoolIds)
-            ->orderBy('name')
-            ->first(['id', 'name', 'code']);
+        $school = $this->examAdministration->school($schoolIds);
 
-        $activeAcademicYear = AcademicYear::active();
+        $activeAcademicYear = $this->examAdministration->activeAcademicYear();
 
-        $examTypes = ExamType::query()
-            ->whereIn('school_id', $schoolIds)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'school_id', 'name', 'is_active']);
+        $examTypes = $this->examAdministration->examTypes($schoolIds);
 
-        $subjects = Subject::query()
-            ->where(function (Builder $query) use ($schoolIds): void {
-                $query
-                    ->whereHas(
-                        'examSchedules.examPackage',
-                        fn (Builder $query) => $query->whereIn('school_id', $schoolIds),
-                    )
-                    ->orWhereHas(
-                        'subjectTeachers.schoolClass',
-                        fn (Builder $query) => $query->whereIn('school_id', $schoolIds),
-                    );
-            })
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        $subjects = $this->examAdministration->subjects($schoolIds);
 
-        $classes = SchoolClass::query()
-            ->whereIn('school_id', $schoolIds)
-            ->when(
-                $activeAcademicYear !== null,
-                fn (Builder $query) => $query->where('academic_year_id', $activeAcademicYear->id),
-                fn (Builder $query) => $query->whereRaw('1 = 0'),
-            )
-            ->orderBy('name')
-            ->get(['id', 'school_id', 'academic_year_id', 'name']);
+        $classes = $this->examAdministration->classes($schoolIds, $activeAcademicYear?->id);
 
         $activeExamType = $examTypes->first();
 
@@ -107,8 +78,7 @@ class ExamAdministrationController extends Controller
     {
         $data = $this->validatedPrintFilters($request, requireSubject: true);
 
-        $reports = $this->schedules($data)
-            ->get()
+        $reports = $this->examAdministration->schedules($data)
             ->map(fn (ExamSchedule $schedule): array => [
                 'schedule' => $schedule,
                 'participants' => $this->attendanceParticipants($schedule, $data),
@@ -138,37 +108,17 @@ class ExamAdministrationController extends Controller
         $data = $this->validatedPrintFilters($request, requireSubject: true);
         $criteria = $this->criteriaFromRequest($request);
 
-        $school = School::query()->findOrFail($data['school_id']);
-        $academicYear = AcademicYear::query()->findOrFail($data['academic_year_id']);
-        $examType = ExamType::query()->findOrFail($data['exam_type_id']);
-        $subject = Subject::query()->findOrFail($data['subject_id']);
+        $school = $this->examAdministration->findSchoolOrFail($data['school_id']);
+        $academicYear = $this->examAdministration->findAcademicYearOrFail($data['academic_year_id']);
+        $examType = $this->examAdministration->findExamTypeOrFail($data['exam_type_id']);
+        $subject = $this->examAdministration->findSubjectOrFail($data['subject_id']);
 
-        $reports = SubjectTeacher::query()
-            ->with([
-                'teacher:id,name',
-                'schoolClass:id,name',
-            ])
-            ->where('academic_year_id', $data['academic_year_id'])
-            ->where('subject_id', $data['subject_id'])
-            ->where('is_active', true)
-            ->when(
-                $data['class_id'] !== null,
-                fn (Builder $query) => $query->where('school_class_id', $data['class_id']),
-            )
-            ->whereHas(
-                'schoolClass',
-                fn (Builder $query) => $query->where('school_id', $data['school_id']),
-            )
-            ->orderBy('school_class_id')
-            ->get()
-            ->unique('school_class_id')
-            ->values()
+        $reports = $this->examAdministration->subjectTeacherAssignments($data)
             ->map(function (SubjectTeacher $assignment) use ($data, $school, $academicYear, $examType, $subject): array {
-                $students = ClassMember::query()
-                    ->where('class_id', $assignment->school_class_id)
-                    ->where('academic_year_id', $data['academic_year_id'])
-                    ->with('student:id,name,nisn')
-                    ->get()
+                $students = $this->examAdministration->classMembers(
+                    (int) $assignment->school_class_id,
+                    $data['academic_year_id'],
+                )
                     ->sortBy(fn (ClassMember $member): string => (string) $member->student?->name)
                     ->values()
                     ->map(fn (ClassMember $member, int $index): array => [
@@ -222,10 +172,10 @@ class ExamAdministrationController extends Controller
 
         $this->authorizeSchoolAccess($request, $schoolId);
 
-        $examType = ExamType::query()
-            ->whereKey((int) $validated['exam_type_id'])
-            ->where('school_id', $schoolId)
-            ->firstOrFail();
+        $examType = $this->examAdministration->findExamTypeForSchoolOrFail(
+            (int) $validated['exam_type_id'],
+            $schoolId,
+        );
 
         $subjectId = ! empty($validated['subject_id'])
             ? (int) $validated['subject_id']
@@ -235,10 +185,7 @@ class ExamAdministrationController extends Controller
             ? (int) $validated['class_id']
             : null;
 
-        if ($classId !== null && ! SchoolClass::query()
-            ->whereKey($classId)
-            ->where('school_id', $schoolId)
-            ->exists()) {
+        if ($classId !== null && ! $this->examAdministration->classBelongsToSchool($classId, $schoolId)) {
             abort(403, 'Kelas tidak berada pada sekolah yang dipilih.');
         }
 
@@ -249,47 +196,10 @@ class ExamAdministrationController extends Controller
             'exam_type_name' => $examType->name,
             'subject_id' => $subjectId,
             'subject_name' => $subjectId !== null
-                ? Subject::query()->whereKey($subjectId)->value('name')
+                ? $this->examAdministration->subjectName($subjectId)
                 : null,
             'class_id' => $classId,
         ];
-    }
-
-    /**
-     * Build the schedule query for the selected exam type and subject.
-     *
-     * @param  array<string, mixed>  $data
-     * @return Builder<ExamSchedule>
-     */
-    private function schedules(array $data): Builder
-    {
-        return ExamSchedule::query()
-            ->whereHas('examPackage', function (Builder $query) use ($data): void {
-                $query
-                    ->where('school_id', $data['school_id'])
-                    ->where('academic_year_id', $data['academic_year_id'])
-                    ->where('exam_type_id', $data['exam_type_id']);
-            })
-            ->when(
-                $data['subject_id'] !== null,
-                fn (Builder $query) => $query->where('subject_id', $data['subject_id']),
-            )
-            ->when(
-                $data['class_id'] !== null,
-                fn (Builder $query) => $query->where('class_id', $data['class_id']),
-            )
-            ->with([
-                'examPackage.school:id,name,admin_id',
-                'examPackage.school.admin:id,name',
-                'examPackage.academicYear:id,name,code',
-                'examPackage.examType:id,name',
-                'subject:id,name',
-                'schoolClass:id,name',
-                'session:id,name',
-                'room:id,name',
-            ])
-            ->orderBy('exam_date')
-            ->orderBy('open_time');
     }
 
     /**
@@ -300,26 +210,7 @@ class ExamAdministrationController extends Controller
      */
     private function attendanceParticipants(ExamSchedule $schedule, array $data): array
     {
-        return ExamParticipant::query()
-            ->where('school_id', $data['school_id'])
-            ->where('academic_year_id', $data['academic_year_id'])
-            ->when(
-                $schedule->room_id !== null,
-                fn (Builder $query) => $query->where('room_id', $schedule->room_id),
-            )
-            ->when(
-                $schedule->session_id !== null,
-                fn (Builder $query) => $query->where('session_id', $schedule->session_id),
-            )
-            ->whereHas(
-                'student.classMembers',
-                fn (Builder $query) => $query
-                    ->where('class_id', $schedule->class_id)
-                    ->where('academic_year_id', $data['academic_year_id']),
-            )
-            ->with('student:id,name')
-            ->orderBy('participant_number')
-            ->get()
+        return $this->examAdministration->attendanceParticipants($schedule, $data)
             ->map(fn (ExamParticipant $participant): array => [
                 'username' => $participant->username ?? '-',
                 'participant_number' => $participant->participant_number ?? '-',

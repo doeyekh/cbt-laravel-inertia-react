@@ -4,12 +4,16 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ExamAttempt;
+use App\Repositories\Contracts\ExamAttemptRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class ExamAttemptResetController extends Controller
 {
+    public function __construct(
+        private readonly ExamAttemptRepositoryInterface $attempts,
+    ) {}
+
     public function destroy(Request $request, ExamAttempt $examAttempt): RedirectResponse
     {
         $examAttempt->loadMissing('examPackage');
@@ -19,14 +23,7 @@ class ExamAttemptResetController extends Controller
             404,
         );
 
-        DB::transaction(function () use ($examAttempt): void {
-            $attempt = ExamAttempt::query()
-                ->lockForUpdate()
-                ->findOrFail($examAttempt->id);
-
-            $attempt->answers()->delete();
-            $attempt->delete();
-        });
+        $this->attempts->reset((int) $examAttempt->id);
 
         return back()->with('toast', [
             'type' => 'success',

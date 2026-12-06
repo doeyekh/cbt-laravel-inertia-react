@@ -11,7 +11,6 @@ use App\Models\ClassMember;
 use App\Models\ExamAnswer;
 use App\Models\ExamAttempt;
 use App\Models\ExamPackage;
-use App\Models\ExamParticipant;
 use App\Models\ExamSchedule;
 use App\Models\Question;
 use App\Models\QuestionBlank;
@@ -19,7 +18,7 @@ use App\Models\QuestionOption;
 use App\Models\QuestionPair;
 use App\Models\SchoolClass;
 use App\Models\Subject;
-use App\Models\SubjectTeacher;
+use App\Repositories\Contracts\ExamReportRepositoryInterface;
 use App\Services\GradeExamAttemptService;
 use Dompdf\Dompdf;
 use Dompdf\Options;
@@ -34,6 +33,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ExamReportController extends Controller
 {
+    public function __construct(
+        private readonly ExamReportRepositoryInterface $reports,
+    ) {}
+
     public function index(Request $request): InertiaResponse
     {
         $user = $request->user();
@@ -49,59 +52,39 @@ class ExamReportController extends Controller
             'class_id' => ['nullable', 'integer'],
         ]);
 
-        $schedulesQuery = ExamSchedule::query()
-            ->with([
-                'examPackage:id,name,code,school_id,academic_year_id,exam_type_id',
-                'examPackage.academicYear:id,name',
-                'subject:id,name',
-                'schoolClass:id,name',
-                'session:id,name',
-                'room:id,name',
-            ])
-            ->whereHas('examPackage', fn($query) => $query->whereIn('school_id', $schoolIds))
-            ->when($isRestrictedGuru, fn($query) => $query
-                ->whereIn('subject_id', $taughtSubjectIds)
-                ->whereIn('class_id', $taughtClassIds))
-            ->when($request->integer('academic_year_id') > 0, fn($query) => $query
-                ->whereHas('examPackage', fn($packageQuery) => $packageQuery
-                    ->where('academic_year_id', $request->integer('academic_year_id'))))
-            ->when($request->integer('package_id') > 0, fn($query) => $query
-                ->where('exam_package_id', $request->integer('package_id')))
-            ->when($request->integer('subject_id') > 0, fn($query) => $query
-                ->where('subject_id', $request->integer('subject_id')))
-            ->when($request->integer('class_id') > 0, fn($query) => $query
-                ->where('class_id', $request->integer('class_id')))
-            ->orderByDesc('exam_date')
-            ->orderByDesc('open_time');
-
-        $schedules = $schedulesQuery->get();
-        $scheduleIds = $schedules->pluck('id');
-        $attempts = $scheduleIds->isEmpty()
-            ? collect()
-            : ExamAttempt::query()
-            ->whereIn('exam_schedule_id', $scheduleIds)
-            ->with(['participant.student'])
-            ->get();
+        $schedules = $this->reports->schedules(
+            $schoolIds,
+            [
+                'academic_year_id' => $request->integer('academic_year_id'),
+                'package_id' => $request->integer('package_id'),
+                'subject_id' => $request->integer('subject_id'),
+                'class_id' => $request->integer('class_id'),
+            ],
+            $isRestrictedGuru,
+            $taughtSubjectIds,
+            $taughtClassIds,
+        );
+        $attempts = $this->reports->attemptsForSchedules($schedules->pluck('id'));
 
         $completedAttempts = $attempts->filter(
-            fn(ExamAttempt $attempt): bool => $attempt->status !== ExamAttemptStatus::InProgress,
+            fn (ExamAttempt $attempt): bool => $attempt->status !== ExamAttemptStatus::InProgress,
         );
         $scoredAttempts = $completedAttempts->filter(
-            fn(ExamAttempt $attempt): bool => $attempt->score !== null,
+            fn (ExamAttempt $attempt): bool => $attempt->score !== null,
         );
         $averages = $scoredAttempts
-            ->map(fn(ExamAttempt $attempt): float => $attempt->scorePercentage() ?? 0)
+            ->map(fn (ExamAttempt $attempt): float => $attempt->scorePercentage() ?? 0)
             ->values();
 
         $reportRows = $schedules->map(function (ExamSchedule $schedule) use ($attempts): array {
             $scheduleAttempts = $attempts->where('exam_schedule_id', $schedule->id);
             $completed = $scheduleAttempts->filter(
-                fn(ExamAttempt $attempt): bool => $attempt->status !== ExamAttemptStatus::InProgress,
+                fn (ExamAttempt $attempt): bool => $attempt->status !== ExamAttemptStatus::InProgress,
             );
-            $scored = $completed->filter(fn(ExamAttempt $attempt): bool => $attempt->score !== null);
+            $scored = $completed->filter(fn (ExamAttempt $attempt): bool => $attempt->score !== null);
             $percentages = $scored
-                ->map(fn(ExamAttempt $attempt): float => $attempt->scorePercentage() ?? 0);
-            $passed = $percentages->filter(fn(float $percentage): bool => $percentage >= 70)->count();
+                ->map(fn (ExamAttempt $attempt): float => $attempt->scorePercentage() ?? 0);
+            $passed = $percentages->filter(fn (float $percentage): bool => $percentage >= 70)->count();
 
             return [
                 'id' => $schedule->id,
@@ -123,33 +106,17 @@ class ExamReportController extends Controller
             ];
         });
 
-        $academicYearIds = ExamPackage::query()
-            ->whereIn('school_id', $schoolIds)
-            ->distinct()
-            ->pluck('academic_year_id');
-        $subjectIds = ExamSchedule::query()
-            ->whereHas('examPackage', fn($query) => $query->whereIn('school_id', $schoolIds))
-            ->when($isRestrictedGuru, fn($query) => $query
-                ->whereIn('subject_id', $taughtSubjectIds)
-                ->whereIn('class_id', $taughtClassIds))
-            ->distinct()
-            ->pluck('subject_id');
-        $packages = ExamPackage::query()
-            ->whereIn('school_id', $schoolIds)
-            ->when($isRestrictedGuru, fn($query) => $query
-                ->whereHas('schedules', fn($scheduleQuery) => $scheduleQuery
-                    ->whereIn('subject_id', $taughtSubjectIds)
-                    ->whereIn('class_id', $taughtClassIds)))
-            ->when($request->integer('academic_year_id') > 0, fn($query) => $query
-                ->where('academic_year_id', $request->integer('academic_year_id')))
-            ->orderByDesc('start_date')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code'])
-            ->map(fn(ExamPackage $package): array => [
-                'id' => $package->id,
-                'name' => $package->name,
-                'code' => $package->code,
-            ]);
+        $packages = $this->reports->packageOptions(
+            $schoolIds,
+            $isRestrictedGuru,
+            $taughtSubjectIds,
+            $taughtClassIds,
+            $request->integer('academic_year_id'),
+        )->map(fn (ExamPackage $package): array => [
+            'id' => $package->id,
+            'name' => $package->name,
+            'code' => $package->code,
+        ]);
 
         return Inertia::render('Reports/Index', [
             'title' => 'Laporan Ujian',
@@ -159,25 +126,23 @@ class ExamReportController extends Controller
                 'subject_id' => $request->input('subject_id'),
                 'class_id' => $request->input('class_id'),
             ],
-            'academicYears' => AcademicYear::query()
-                ->whereIn('id', $academicYearIds)
-                ->orderByDesc('name')
-                ->get(['id', 'name'])
-                ->map(fn(AcademicYear $year): array => ['id' => $year->id, 'name' => $year->name]),
-            'subjects' => Subject::query()
-                ->whereIn('id', $subjectIds)
-                ->orderBy('name')
-                ->get(['id', 'name'])
-                ->map(fn(Subject $subject): array => ['id' => $subject->id, 'name' => $subject->name]),
+            'academicYears' => $this->reports->academicYearOptions($schoolIds)
+                ->map(fn (AcademicYear $year): array => ['id' => $year->id, 'name' => $year->name]),
+            'subjects' => $this->reports->subjectOptions(
+                $schoolIds,
+                $isRestrictedGuru,
+                $taughtSubjectIds,
+                $taughtClassIds,
+            )
+                ->map(fn (Subject $subject): array => ['id' => $subject->id, 'name' => $subject->name]),
             'packages' => $packages,
-            'classes' => SchoolClass::query()
-                ->whereIn('school_id', $schoolIds)
-                ->when($isRestrictedGuru, fn($query) => $query->whereIn('id', $taughtClassIds))
-                ->when($request->integer('academic_year_id') > 0, fn($query) => $query
-                    ->where('academic_year_id', $request->integer('academic_year_id')))
-                ->orderBy('name')
-                ->get(['id', 'name'])
-                ->map(fn(SchoolClass $class): array => ['id' => $class->id, 'name' => $class->name]),
+            'classes' => $this->reports->classOptions(
+                $schoolIds,
+                $isRestrictedGuru,
+                $taughtClassIds,
+                $request->integer('academic_year_id'),
+            )
+                ->map(fn (SchoolClass $class): array => ['id' => $class->id, 'name' => $class->name]),
             'reports' => $reportRows,
             'summary' => [
                 'schedule_count' => $schedules->count(),
@@ -187,7 +152,7 @@ class ExamReportController extends Controller
                     ? round($averages->average(), 2)
                     : null,
                 'pass_percentage' => $averages->count() > 0
-                    ? round($averages->filter(fn(float $value): bool => $value >= 70)->count() / $averages->count() * 100, 2)
+                    ? round($averages->filter(fn (float $value): bool => $value >= 70)->count() / $averages->count() * 100, 2)
                     : null,
             ],
         ]);
@@ -205,15 +170,7 @@ class ExamReportController extends Controller
     {
         $data = $this->buildReportData($request, $examSchedule);
         $data['participants'] = $this->buildPdfParticipants($examSchedule);
-        $data['schedule']['teacher'] = SubjectTeacher::query()
-            ->with('teacher:id,name')
-            ->where('school_class_id', $examSchedule->class_id)
-            ->where('academic_year_id', $examSchedule->examPackage->academic_year_id)
-            ->where('subject_id', $examSchedule->subject_id)
-            ->where('is_active', true)
-            ->first()
-            ?->teacher
-            ?->name;
+        $data['schedule']['teacher'] = $this->reports->teacherName($examSchedule);
 
         // dd($data);
         $options = new Options;
@@ -229,7 +186,6 @@ class ExamReportController extends Controller
             'dpi' => 96,
             'isPhpEnabled' => false,
         ]);
-
 
         $dompdf = new Dompdf($options);
         $dompdf->loadHtml(
@@ -266,39 +222,29 @@ class ExamReportController extends Controller
         $filename = $this->reportFilename($examSchedule, 'pdf');
 
         return response()->stream(
-            fn() => print($dompdf->output()),
+            fn () => print ($dompdf->output()),
             200,
             [
                 'Content-Type' => 'application/pdf',
-                'Content-Disposition' => 'inline; filename="' . $filename . '"',
+                'Content-Disposition' => 'inline; filename="'.$filename.'"',
             ],
         );
     }
 
     private function buildPdfParticipants(ExamSchedule $examSchedule): Collection
     {
-        $examPackage = $examSchedule->examPackage;
-        $classMembers = ClassMember::query()
-            ->where('class_id', $examSchedule->class_id)
-            ->where('academic_year_id', $examPackage->academic_year_id)
-            ->with('student:id,name,nisn')
-            ->get();
+        $classMembers = $this->reports->classMembersForSchedule($examSchedule);
 
-        $examParticipants = ExamParticipant::query()
-            ->where('school_id', $examPackage->school_id)
-            ->where('academic_year_id', $examPackage->academic_year_id)
-            ->whereIn('student_id', $classMembers->pluck('student_id'))
-            ->get()
+        $examParticipants = $this->reports
+            ->participantsForStudents(
+                (int) $examSchedule->examPackage->school_id,
+                (int) $examSchedule->examPackage->academic_year_id,
+                $classMembers->pluck('student_id')->all(),
+            )
             ->keyBy('student_id');
-        $attemptsByStudentId = ExamAttempt::query()
-            ->where('exam_schedule_id', $examSchedule->id)
-            ->whereIn('exam_participant_id', $examParticipants->pluck('id'))
-            ->with([
-                'participant:id,student_id',
-                'answers:id,exam_attempt_id,is_correct',
-            ])
-            ->get()
-            ->keyBy(fn(ExamAttempt $attempt): ?int => $attempt->participant?->student_id);
+        $attemptsByStudentId = $this->reports
+            ->attemptsForParticipants((int) $examSchedule->id, $examParticipants->pluck('id')->all())
+            ->keyBy(fn (ExamAttempt $attempt): ?int => $attempt->participant?->student_id);
 
         return $classMembers
             ->map(function (ClassMember $classMember) use (
@@ -330,7 +276,7 @@ class ExamReportController extends Controller
                     'time_spent_seconds' => $attempt?->time_spent_seconds,
                 ];
             })
-            ->sortBy(fn(array $participant): string => mb_strtolower(
+            ->sortBy(fn (array $participant): string => mb_strtolower(
                 (string) $participant['name']
             ))
             ->values();
@@ -342,21 +288,11 @@ class ExamReportController extends Controller
 
         abort_unless((int) $examAttempt->exam_schedule_id === (int) $examSchedule->id, 404);
 
-        $examSchedule->loadMissing([
-            'examPackage:id,name,code,school_id,academic_year_id',
-            'subject:id,name',
-            'schoolClass:id,name',
-        ]);
-
-        $examAttempt->load([
-            'participant.student',
-            'answers.question.options',
-            'answers.question.pairs',
-            'answers.question.blanks',
-        ]);
+        $this->reports->loadForAttemptReview($examSchedule);
+        $this->reports->loadAttemptForReview($examAttempt);
 
         $essayAnswers = $examAttempt->answers->filter(
-            fn(ExamAnswer $answer): bool => $answer->question?->type === QuestionType::Esai
+            fn (ExamAnswer $answer): bool => $answer->question?->type === QuestionType::Esai
                 && GradeExamAttemptService::hasAnswerContent(ExamAnswer::restoreAnswer($answer->answer)),
         );
         $canGradeEssay = $essayAnswers->isNotEmpty()
@@ -383,7 +319,7 @@ class ExamReportController extends Controller
                 'correct_count' => $examAttempt->answers->whereStrict('is_correct', true)->count(),
                 'wrong_count' => $examAttempt->answers->whereStrict('is_correct', false)->count(),
                 'pending_essay_count' => $essayAnswers
-                    ->filter(fn(ExamAnswer $answer): bool => $answer->score_awarded === null)
+                    ->filter(fn (ExamAnswer $answer): bool => $answer->score_awarded === null)
                     ->count(),
                 'essay_url' => $canGradeEssay
                     ? route('admin.exam-attempts.essays.index', $examAttempt)
@@ -391,7 +327,7 @@ class ExamReportController extends Controller
             ],
             'questions' => $examAttempt->answers
                 ->sortBy('question_no')
-                ->map(fn(ExamAnswer $answer): array => $this->presentAttemptAnswer($answer))
+                ->map(fn (ExamAnswer $answer): array => $this->presentAttemptAnswer($answer))
                 ->values(),
         ]);
     }
@@ -399,13 +335,9 @@ class ExamReportController extends Controller
     public function export(Request $request, ExamSchedule $examSchedule): BinaryFileResponse
     {
         $this->authorizeSchedule($request, $examSchedule);
-        $examSchedule->loadMissing(['subject:id,name', 'schoolClass:id,name']);
+        $this->reports->loadForExport($examSchedule);
 
-        $attempts = ExamAttempt::query()
-            ->where('exam_schedule_id', $examSchedule->id)
-            ->with(['participant.student', 'answers:id,exam_attempt_id,is_correct'])
-            ->orderBy('exam_participant_id')
-            ->get();
+        $attempts = $this->reports->attemptsForExport($examSchedule);
 
         return Excel::download(
             new ExamReportExport($attempts),
@@ -421,38 +353,18 @@ class ExamReportController extends Controller
     private function buildReportData(Request $request, ExamSchedule $examSchedule): array
     {
         $this->authorizeSchedule($request, $examSchedule);
-        $examSchedule->load([
-            'examPackage:id,name,code,school_id,academic_year_id,exam_type_id',
-            'examPackage.school:id,name',
-            'examPackage.academicYear:id,name',
-            'examPackage.examType:id,name',
-            'subject:id,name',
-            'schoolClass:id,name',
-            'session:id,name',
-            'room:id,name',
-        ]);
+        $this->reports->loadForReport($examSchedule);
 
-        $attempts = ExamAttempt::query()
-            ->where('exam_schedule_id', $examSchedule->id)
-            ->with(['participant.student', 'answers.question'])
-            ->orderByDesc('submitted_at')
-            ->get();
+        $attempts = $this->reports->attemptsForReportDetail($examSchedule);
 
-        $bank = $examSchedule->question_bank_id !== null
-            ? $examSchedule->questionBank()->with(['questions' => fn($query) => $query
-                ->where('is_active', true)
-                ->orderBy('number')
-                ->with(['options'])])->first()
-            : null;
-
-        $questions = $bank?->questions ?? collect();
+        $questions = $this->reports->questionBankQuestions($examSchedule);
         $questionAnalysis = $questions->map(function (Question $question) use ($attempts): array {
             $answers = $attempts->flatMap(
-                fn(ExamAttempt $attempt): iterable => $attempt->answers
+                fn (ExamAttempt $attempt): iterable => $attempt->answers
                     ->where('question_id', $question->id),
             );
             $answeredCount = $answers->filter(
-                fn(ExamAnswer $answer): bool => $answer->answer !== null && $answer->answer !== '',
+                fn (ExamAnswer $answer): bool => $answer->answer !== null && $answer->answer !== '',
             )->count();
             $correctCount = $answers->where('is_correct', true)->count();
 
@@ -472,11 +384,11 @@ class ExamReportController extends Controller
 
         $participants = $attempts->map(function (ExamAttempt $attempt) use ($examSchedule): array {
             $essayAnswers = $attempt->answers->filter(
-                fn(ExamAnswer $answer): bool => $answer->question?->type === QuestionType::Esai
+                fn (ExamAnswer $answer): bool => $answer->question?->type === QuestionType::Esai
                     && GradeExamAttemptService::hasAnswerContent(ExamAnswer::restoreAnswer($answer->answer)),
             );
             $pendingEssayCount = $essayAnswers
-                ->filter(fn(ExamAnswer $answer): bool => $answer->score_awarded === null)
+                ->filter(fn (ExamAnswer $answer): bool => $answer->score_awarded === null)
                 ->count();
             $canGradeEssay = $essayAnswers->isNotEmpty()
                 && $attempt->status !== ExamAttemptStatus::InProgress;
@@ -507,16 +419,16 @@ class ExamReportController extends Controller
         $scoreValues = $scoredParticipants->pluck('percentage');
 
         $distribution = [
-            ['range' => '0–39', 'count' => $scoreValues->filter(fn(float $value): bool => $value < 40)->count()],
-            ['range' => '40–59', 'count' => $scoreValues->filter(fn(float $value): bool => $value >= 40 && $value < 60)->count()],
-            ['range' => '60–69', 'count' => $scoreValues->filter(fn(float $value): bool => $value >= 60 && $value < 70)->count()],
-            ['range' => '70–79', 'count' => $scoreValues->filter(fn(float $value): bool => $value >= 70 && $value < 80)->count()],
-            ['range' => '80–89', 'count' => $scoreValues->filter(fn(float $value): bool => $value >= 80 && $value < 90)->count()],
-            ['range' => '90–100', 'count' => $scoreValues->filter(fn(float $value): bool => $value >= 90)->count()],
+            ['range' => '0–39', 'count' => $scoreValues->filter(fn (float $value): bool => $value < 40)->count()],
+            ['range' => '40–59', 'count' => $scoreValues->filter(fn (float $value): bool => $value >= 40 && $value < 60)->count()],
+            ['range' => '60–69', 'count' => $scoreValues->filter(fn (float $value): bool => $value >= 60 && $value < 70)->count()],
+            ['range' => '70–79', 'count' => $scoreValues->filter(fn (float $value): bool => $value >= 70 && $value < 80)->count()],
+            ['range' => '80–89', 'count' => $scoreValues->filter(fn (float $value): bool => $value >= 80 && $value < 90)->count()],
+            ['range' => '90–100', 'count' => $scoreValues->filter(fn (float $value): bool => $value >= 90)->count()],
         ];
 
         $completedCount = $attempts->filter(
-            fn(ExamAttempt $attempt): bool => $attempt->status !== ExamAttemptStatus::InProgress,
+            fn (ExamAttempt $attempt): bool => $attempt->status !== ExamAttemptStatus::InProgress,
         )->count();
 
         return [
@@ -542,7 +454,7 @@ class ExamReportController extends Controller
                     ? round($scoreValues->average(), 2)
                     : null,
                 'pass_percentage' => $scoreValues->count() > 0
-                    ? round($scoreValues->filter(fn(float $value): bool => $value >= 70)->count() / $scoreValues->count() * 100, 2)
+                    ? round($scoreValues->filter(fn (float $value): bool => $value >= 70)->count() / $scoreValues->count() * 100, 2)
                     : null,
                 'highest_percentage' => $scoreValues->count() > 0 ? $scoreValues->max() : null,
                 'lowest_percentage' => $scoreValues->count() > 0 ? $scoreValues->min() : null,
@@ -576,7 +488,7 @@ class ExamReportController extends Controller
                 ? null
                 : (float) $answer->score_awarded,
             'text_answer' => is_array($restoredAnswer)
-                ? implode(', ', array_map(fn(mixed $value): string => (string) $value, $restoredAnswer))
+                ? implode(', ', array_map(fn (mixed $value): string => (string) $value, $restoredAnswer))
                 : (string) ($restoredAnswer ?? ''),
             'options' => [],
             'pairs' => [],
@@ -589,15 +501,15 @@ class ExamReportController extends Controller
 
         if ($question->type === QuestionType::PilihanGanda || $question->type === QuestionType::PilihanGandaKompleks) {
             $selectedValues = collect(is_array($restoredAnswer) ? $restoredAnswer : [$restoredAnswer])
-                ->filter(fn(mixed $value): bool => $value !== null && $value !== '')
-                ->map(fn(mixed $value): string => (string) $value)
+                ->filter(fn (mixed $value): bool => $value !== null && $value !== '')
+                ->map(fn (mixed $value): string => (string) $value)
                 ->values();
 
             $payload['options'] = $question->options
                 ->sortBy('order')
                 ->map(function (QuestionOption $option) use ($selectedValues): array {
                     $isSelected = $selectedValues->contains(
-                        fn(string $value): bool => $value === (string) $option->id
+                        fn (string $value): bool => $value === (string) $option->id
                             || $value === $option->label
                             || $value === $option->text,
                     );
@@ -622,7 +534,7 @@ class ExamReportController extends Controller
                     $selectedId = $selectedIds[$index] ?? null;
                     $selectedPair = $selectedId !== null
                         ? $pairs->first(
-                            fn(QuestionPair $candidate): bool => (string) $candidate->id === (string) $selectedId,
+                            fn (QuestionPair $candidate): bool => (string) $candidate->id === (string) $selectedId,
                         )
                         : null;
 
@@ -647,11 +559,11 @@ class ExamReportController extends Controller
                 ->map(function (QuestionBlank $blank, int $index) use ($blankAnswers): array {
                     $studentAnswer = (string) ($blankAnswers[$index] ?? '');
                     $acceptedAnswers = collect($blank->answers ?? [])
-                        ->map(fn(mixed $accepted): string => (string) $accepted)
+                        ->map(fn (mixed $accepted): string => (string) $accepted)
                         ->values();
                     $isCorrect = $studentAnswer !== ''
                         && $acceptedAnswers->contains(
-                            fn(string $accepted): bool => GradeExamAttemptService::normalizeText($accepted)
+                            fn (string $accepted): bool => GradeExamAttemptService::normalizeText($accepted)
                                 === GradeExamAttemptService::normalizeText($studentAnswer),
                         );
 
@@ -676,12 +588,12 @@ class ExamReportController extends Controller
             Str::slug((string) $examSchedule->subject?->name),
             Str::slug((string) $examSchedule->schoolClass?->name),
             $examSchedule->id,
-        ])) . '.' . $extension;
+        ])).'.'.$extension;
     }
 
     private function authorizeSchedule(Request $request, ExamSchedule $examSchedule): void
     {
-        $examSchedule->loadMissing('examPackage');
+        $this->reports->loadForAuthorization($examSchedule);
         $user = $request->user();
 
         abort_unless(

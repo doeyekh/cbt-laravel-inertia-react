@@ -2,15 +2,11 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\ExamAttemptStatus;
 use App\Exports\LegerGradeExport;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
-use App\Models\ExamAttempt;
-use App\Models\ExamType;
 use App\Models\School;
-use App\Models\SchoolClass;
-use App\Models\Subject;
+use App\Repositories\Contracts\LegerGradeRepositoryInterface;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\Request;
@@ -24,6 +20,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LegerGradeController extends Controller
 {
+    public function __construct(
+        private readonly LegerGradeRepositoryInterface $legerGrades,
+    ) {}
+
     public function index(Request $request): Response
     {
         return Inertia::render('Legers/Index', $this->buildData($request));
@@ -206,7 +206,7 @@ class LegerGradeController extends Controller
 
         // Administrator dapat mengakses seluruh sekolah.
         if ($isAdministrator) {
-            $accessibleSchoolIds = School::query()->pluck('id')->all();
+            $accessibleSchoolIds = $this->legerGrades->allSchoolIds();
         }
 
         $accessibleSchoolIds = array_values(
@@ -247,27 +247,13 @@ class LegerGradeController extends Controller
         // yang dapat diakses pengguna.
         // ---------------------------------------------------------
 
-        $schools = School::query()
-            ->with([
-                'headmaster:id,name',
-                'admin:id,name',
-            ])
-            ->whereIn('id', $schoolIds)
-            ->when(
-                $filters['school_id'] !== null,
-                fn ($query) => $query->where('id', $filters['school_id'])
-            )
-            ->orderBy('name')
-            ->get(['id', 'name', 'headmaster_id', 'admin_id']);
+        $schools = $this->legerGrades->schools($schoolIds, $filters['school_id']);
 
         // ---------------------------------------------------------
         // 3. Data tahun ajaran.
         // ---------------------------------------------------------
 
-        $academicYears = AcademicYear::query()
-            ->orderByDesc('is_active')
-            ->orderByDesc('code')
-            ->get(['id', 'code', 'name', 'semester', 'is_active'])
+        $academicYears = $this->legerGrades->academicYears()
             ->map(fn (AcademicYear $academicYear): array => [
                 'id' => $academicYear->id,
                 'name' => $academicYear->name,
@@ -282,57 +268,19 @@ class LegerGradeController extends Controller
         // memiliki jadwal ujian dalam cakupan sekolah.
         // ---------------------------------------------------------
 
-        $classes = SchoolClass::query()
-            ->whereHas(
-                'examSchedules.examPackage',
-                fn ($query) => $query
-                    ->whereIn('school_id', $schoolIds)
-                    ->when(
-                        $filters['school_id'] !== null,
-                        fn ($query) => $query->where(
-                            'school_id',
-                            $filters['school_id']
-                        )
-                    )
-            )
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        $classes = $this->legerGrades->classes($schoolIds, $filters['school_id']);
 
         // ---------------------------------------------------------
         // 5. Data mata pelajaran.
         // ---------------------------------------------------------
 
-        $subjects = Subject::query()
-            ->whereHas(
-                'examSchedules.examPackage',
-                fn ($query) => $query
-                    ->whereIn('school_id', $schoolIds)
-                    ->when(
-                        $filters['school_id'] !== null,
-                        fn ($query) => $query->where(
-                            'school_id',
-                            $filters['school_id']
-                        )
-                    )
-            )
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        $subjects = $this->legerGrades->subjects($schoolIds, $filters['school_id']);
 
         // ---------------------------------------------------------
         // 6. Data jenis ujian.
         // ---------------------------------------------------------
 
-        $examTypes = ExamType::query()
-            ->whereIn('school_id', $schoolIds)
-            ->when(
-                $filters['school_id'] !== null,
-                fn ($query) => $query->where(
-                    'school_id',
-                    $filters['school_id']
-                )
-            )
-            ->orderBy('name')
-            ->get(['id', 'name', 'is_active']);
+        $examTypes = $this->legerGrades->examTypes($schoolIds, $filters['school_id']);
 
         // ---------------------------------------------------------
         // 7. Tentukan tahun ajaran default.
@@ -376,89 +324,18 @@ class LegerGradeController extends Controller
         // 10. Query nilai ujian.
         // ---------------------------------------------------------
 
-        $attemptsQuery = ExamAttempt::query()
-            ->select([
-                'exam_attempts.id',
-                'exam_attempts.exam_participant_id',
-                'exam_attempts.exam_schedule_id',
-                'exam_attempts.exam_package_id',
-                'exam_attempts.status',
-                'exam_attempts.score',
-                'exam_attempts.max_score',
-            ])
-            ->with([
-                'participant:id,student_id,school_id,academic_year_id,participant_number',
-                'participant.student:id,name,nisn',
-                'examSchedule:id,class_id,subject_id',
-                'examSchedule.schoolClass:id,name',
-                'examSchedule.subject:id,name',
-                'examPackage:id,school_id,academic_year_id,exam_type_id,name,code',
-                'examPackage.school:id,name',
-                'examPackage.examType:id,name',
-            ])
-            ->whereNotNull('exam_attempts.score')
-            ->whereIn('exam_attempts.status', [
-                ExamAttemptStatus::Submitted->value,
-                ExamAttemptStatus::Graded->value,
-            ])
-            ->whereHas('examPackage', function ($query) use (
-                $schoolIds,
-                $schoolId,
-                $academicYearId,
-                $examTypeId,
-            ): void {
-                $query
-                    ->whereIn('school_id', $schoolIds)
-                    ->when(
-                        $schoolId !== null,
-                        fn ($query) => $query->where('school_id', $schoolId)
-                    )
-                    ->when(
-                        $academicYearId !== null,
-                        fn ($query) => $query->where('academic_year_id', $academicYearId)
-                    )
-                    ->when(
-                        $examTypeId !== null,
-                        fn ($query) => $query->where('exam_type_id', $examTypeId)
-                    );
-            })
-            ->whereHas('examSchedule', function ($query) use (
-                $classId,
-                $subjectId,
-            ): void {
-                $query
-                    ->when(
-                        $classId !== null,
-                        fn ($query) => $query->where('class_id', $classId)
-                    )
-                    ->when(
-                        $subjectId !== null,
-                        fn ($query) => $query->where('subject_id', $subjectId)
-                    );
-            })
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query
-                        ->whereHas('participant.student', function ($query) use ($search): void {
-                            $query
-                                ->where('name', 'like', "%{$search}%")
-                                ->orWhere('nisn', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('participant', function ($query) use ($search): void {
-                            $query->where(
-                                'participant_number',
-                                'like',
-                                "%{$search}%"
-                            );
-                        });
-                });
-            })
-            ->orderBy('exam_participant_id')
-            ->orderBy('exam_schedule_id');
-
-        $attempts = $hasRequiredFilters
-            ? $attemptsQuery->get()
-            : collect();
+        $attempts = $this->legerGrades->attempts(
+            $schoolIds,
+            [
+                'school_id' => $schoolId,
+                'academic_year_id' => $academicYearId,
+                'class_id' => $classId,
+                'subject_id' => $subjectId,
+                'exam_type_id' => $examTypeId,
+                'search' => $search,
+            ],
+            $hasRequiredFilters,
+        );
 
         // ---------------------------------------------------------
         // 11. Kelompokkan nilai berdasarkan peserta.

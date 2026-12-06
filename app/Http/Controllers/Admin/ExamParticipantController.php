@@ -10,12 +10,9 @@ use App\Http\Requests\Admin\GenerateCredentialsRequest;
 use App\Http\Requests\Admin\SyncParticipantsRequest;
 use App\Http\Requests\Admin\UpdateExamParticipantRequest;
 use App\Http\Requests\Admin\UpdateSchoolCredentialTemplateRequest;
-use App\Models\AcademicYear;
 use App\Models\ExamParticipant;
-use App\Models\Room;
 use App\Models\School;
-use App\Models\SchoolClass;
-use App\Models\Session;
+use App\Repositories\Contracts\ExamParticipantRepositoryInterface;
 use App\Services\ExamParticipantCredentialService;
 use Dompdf\Dompdf;
 use Dompdf\Options;
@@ -32,7 +29,10 @@ class ExamParticipantController extends Controller
     use AuthorizesExamParticipantAccess;
     use PresentsExamParticipant;
 
-    public function __construct(private readonly ExamParticipantCredentialService $credentialService) {}
+    public function __construct(
+        private readonly ExamParticipantCredentialService $credentialService,
+        private readonly ExamParticipantRepositoryInterface $participants,
+    ) {}
 
     /**
      * Display the flat listing of exam participants.
@@ -60,96 +60,33 @@ class ExamParticipantController extends Controller
         }
 
         if ($academicYearFilter <= 0) {
-            $academicYearFilter = (int) (AcademicYear::active()?->id ?? 0);
+            $academicYearFilter = (int) ($this->participants->activeAcademicYear()?->id ?? 0);
         }
 
-        $baseQuery = ExamParticipant::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->when($schoolFilter > 0, fn ($query) => $query->where('school_id', $schoolFilter))
-            ->when($academicYearFilter > 0, fn ($query) => $query->where('academic_year_id', $academicYearFilter))
-            ->when($classFilter > 0, fn ($query) => $query->whereHas(
-                'student.classMembers',
-                fn ($query) => $query->where('class_id', $classFilter),
-            ))
-            ->when($sessionFilter > 0, fn ($query) => $query->where('session_id', $sessionFilter))
-            ->when($roomFilter > 0, fn ($query) => $query->where('room_id', $roomFilter))
-            ->when($statusFilter === 'lengkap', function ($query): void {
-                $query->whereNotNull('username')->whereNotNull('participant_number');
-            })
-            ->when($statusFilter === 'belum', function ($query): void {
-                $query->where(function ($query): void {
-                    $query->whereNull('username')->orWhereNull('participant_number');
-                });
-            })
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('username', 'like', "%{$search}%")
-                        ->orWhere('participant_number', 'like', "%{$search}%")
-                        ->orWhereHas('student', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('nisn', 'like', "%{$search}%")
-                                ->orWhereHas('registrations', function ($query) use ($search): void {
-                                    $query->where('nis', 'like', "%{$search}%");
-                                });
-                        });
-                });
-            });
+        $filters = [
+            'search' => $search,
+            'school_id' => $schoolFilter,
+            'academic_year_id' => $academicYearFilter,
+            'class_id' => $classFilter,
+            'session_id' => $sessionFilter,
+            'room_id' => $roomFilter,
+            'status' => $statusFilter,
+        ];
 
-        $participants = (clone $baseQuery)
-            ->with([
-                'student:id,name,nisn',
-                'student.registrations' => fn ($query) => $query->whereIn('school_id', $accessibleSchoolIds),
-                'student.classMembers' => fn ($query) => $query->with('schoolClass:id,code,name'),
-                'academicYear:id,code,name',
-                'session:id,code,name,start_time,end_time',
-                'room:id,code,name',
-            ])
-            ->orderBy('id')
-            ->paginate(10)
-            ->withQueryString()
+        $participants = $this->participants
+            ->paginate($accessibleSchoolIds, $filters)
             ->through(fn (ExamParticipant $participant): array => $this->presentExamParticipant($participant));
 
-        $stats = [
-            'total' => (clone $baseQuery)->count(),
-            'with_credential' => (clone $baseQuery)
-                ->whereNotNull('username')
-                ->whereNotNull('participant_number')
-                ->count(),
-            'without_placement' => (clone $baseQuery)
-                ->where(function ($query): void {
-                    $query->whereNull('room_id')->orWhereNull('session_id');
-                })
-                ->count(),
-        ];
+        $stats = $this->participants->statsFor($accessibleSchoolIds, $filters);
 
         return Inertia::render('ExamParticipants/Index', [
             'title' => 'Peserta Ujian',
             'participants' => $participants,
-            'schools' => School::query()
-                ->whereIn('id', $accessibleSchoolIds)
-                ->whereNull('deleted_at')
-                ->orderBy('name')
-                ->get([
-                    'id',
-                    'name',
-                    'code',
-                    'username_template',
-                    'participant_number_template',
-                    'number_width',
-                ]),
-            'classes' => SchoolClass::query()
-                ->whereIn('school_id', $accessibleSchoolIds)
-                ->orderBy('name')
-                ->get(['id', 'school_id', 'academic_year_id', 'code', 'name']),
-            'sessions' => Session::query()
-                ->whereIn('school_id', $accessibleSchoolIds)
-                ->orderBy('start_time')
-                ->get(['id', 'school_id', 'code', 'name', 'start_time', 'end_time', 'is_active']),
-            'rooms' => Room::query()
-                ->whereIn('school_id', $accessibleSchoolIds)
-                ->orderBy('name')
-                ->get(['id', 'school_id', 'code', 'name', 'capacity', 'is_active']),
-            'activeAcademicYear' => AcademicYear::active()?->only(['id', 'code', 'name']),
+            'schools' => $this->participants->schoolOptions($accessibleSchoolIds),
+            'classes' => $this->participants->classOptions($accessibleSchoolIds),
+            'sessions' => $this->participants->sessionOptions($accessibleSchoolIds),
+            'rooms' => $this->participants->roomOptions($accessibleSchoolIds),
+            'activeAcademicYear' => $this->participants->activeAcademicYear()?->only(['id', 'code', 'name']),
             'filters' => [
                 'search' => $search,
                 'school_id' => $schoolFilter > 0 ? $schoolFilter : null,
@@ -175,7 +112,7 @@ class ExamParticipantController extends Controller
 
         $data = $request->validated();
 
-        $examParticipant->update([
+        $this->participants->update($examParticipant, [
             'session_id' => array_key_exists('session_id', $data)
                 ? $this->nullableId($data['session_id'])
                 : $examParticipant->session_id,
@@ -207,7 +144,7 @@ class ExamParticipantController extends Controller
 
         $name = $examParticipant->student?->name;
 
-        $examParticipant->delete();
+        $this->participants->delete($examParticipant);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -229,8 +166,8 @@ class ExamParticipantController extends Controller
 
         $this->authorizeParticipantSchoolAccess($request->user(), $schoolId);
 
-        $school = School::query()->findOrFail($schoolId);
-        $academicYear = AcademicYear::query()->findOrFail($academicYearId);
+        $school = $this->participants->findSchoolOrFail($schoolId);
+        $academicYear = $this->participants->findAcademicYearOrFail($academicYearId);
 
         $created = DB::transaction(fn (): int => $this->credentialService->syncParticipantsFromClasses(
             $school,
@@ -261,8 +198,8 @@ class ExamParticipantController extends Controller
 
         $this->authorizeParticipantSchoolAccess($request->user(), $schoolId);
 
-        $school = School::query()->findOrFail($schoolId);
-        $academicYear = AcademicYear::query()->findOrFail($academicYearId);
+        $school = $this->participants->findSchoolOrFail($schoolId);
+        $academicYear = $this->participants->findAcademicYearOrFail($academicYearId);
 
         $participants = $this->credentialService->participantsWithRelations($school, $academicYear);
 
@@ -317,8 +254,8 @@ class ExamParticipantController extends Controller
 
         $this->authorizeParticipantSchoolAccess($request->user(), $schoolId);
 
-        $room = Room::query()->find((int) $data['room_id']);
-        $session = Session::query()->find((int) $data['session_id']);
+        $room = $this->participants->findRoom((int) $data['room_id']);
+        $session = $this->participants->findSession((int) $data['session_id']);
 
         if ($room === null || (int) $room->school_id !== $schoolId) {
             return back()->withErrors(['room_id' => 'Ruangan harus berasal dari sekolah peserta.']);
@@ -331,11 +268,7 @@ class ExamParticipantController extends Controller
         $participantIds = array_values(array_unique(array_map('intval', $data['participant_ids'])));
         $academicYearId = (int) ($data['academic_year_id'] ?? 0);
 
-        $scopedIds = ExamParticipant::query()
-            ->where('school_id', $schoolId)
-            ->when($academicYearId > 0, fn ($query) => $query->where('academic_year_id', $academicYearId))
-            ->whereIn('id', $participantIds)
-            ->pluck('id');
+        $scopedIds = $this->participants->scopedParticipantIds($schoolId, $academicYearId, $participantIds);
 
         $moved = $this->credentialService->moveParticipants($scopedIds, (int) $room->id, (int) $session->id);
 
@@ -362,7 +295,7 @@ class ExamParticipantController extends Controller
 
         $password = $this->credentialService->generatePassword();
 
-        $examParticipant->update([
+        $this->participants->update($examParticipant, [
             'password' => $password,
             'password_plain' => $password,
         ]);
@@ -386,7 +319,7 @@ class ExamParticipantController extends Controller
 
         $data = $request->validated();
 
-        $school->update([
+        $this->participants->updateSchoolCredentialTemplate($school, [
             'username_template' => trim((string) $data['username_template']),
             'participant_number_template' => trim((string) $data['participant_number_template']),
             'number_width' => (int) $data['number_width'],
@@ -415,29 +348,11 @@ class ExamParticipantController extends Controller
         abort_if($schoolId <= 0 || $academicYearId <= 0, 403);
 
         $this->authorizeParticipantSchoolAccess($request->user(), $schoolId);
-        $school = School::query()
-            ->with('headmaster:id,name')
-            ->findOrFail($schoolId);
-        $academicYear = AcademicYear::query()->findOrFail($academicYearId);
+        $school = $this->participants->findSchoolWithHeadmasterOrFail($schoolId);
+        $academicYear = $this->participants->findAcademicYearOrFail($academicYearId);
 
-        $participants = ExamParticipant::query()
-            ->where('school_id', $schoolId)
-            ->where('academic_year_id', $academicYearId)
-            ->when($sessionId > 0, fn ($query) => $query->where('session_id', $sessionId))
-            ->when($roomId > 0, fn ($query) => $query->where('room_id', $roomId))
-            ->when($classId > 0, fn ($query) => $query->whereHas(
-                'student.classMembers',
-                fn ($query) => $query->where('class_id', $classId)
-                    ->where('academic_year_id', $academicYearId),
-            ))
-            ->with([
-                'student.registrations' => fn ($query) => $query->where('school_id', $schoolId),
-                'student.classMembers' => fn ($query) => $query->with('schoolClass:id,code,name'),
-                'session:id,code,name,start_time,end_time',
-                'room:id,code,name',
-            ])
-            ->orderBy('participant_number')
-            ->get()
+        $participants = $this->participants
+            ->participantsForCards($schoolId, $academicYearId, $sessionId, $roomId, $classId)
             ->map(function (ExamParticipant $participant): array {
                 $registrations = $participant->student?->registrations ?? collect();
 
