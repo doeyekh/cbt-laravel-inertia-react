@@ -63,6 +63,7 @@ class SessionControllerTest extends TestCase
                 ->has('sessions.data', 1)
                 ->where('sessions.data.0.id', $session->id)
                 ->where('filters.school_id', $this->school->id)
+                ->where('stats.total', 1)
             );
     }
 

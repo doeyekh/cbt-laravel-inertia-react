@@ -5,17 +5,20 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreSessionRequest;
 use App\Http\Requests\Admin\UpdateSessionRequest;
-use App\Models\School;
 use App\Models\Session;
 use App\Models\User;
+use App\Repositories\Contracts\SessionRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class SessionController extends Controller
 {
+    public function __construct(
+        private readonly SessionRepositoryInterface $sessions,
+    ) {}
+
     /**
      * Display a paginated listing of sessions.
      */
@@ -32,40 +35,22 @@ class SessionController extends Controller
             $schoolFilter = 0;
         }
 
-        $baseQuery = Session::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->when($schoolFilter > 0, fn ($query) => $query->where('school_id', $schoolFilter));
-
-        $sessions = (clone $baseQuery)
-            ->with('school')
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('code', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%")
-                        ->orWhereHas('school', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('code', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $sessions = $this->sessions
+            ->paginate($accessibleSchoolIds, [
+                'search' => $search,
+                'school_id' => $schoolFilter,
+            ])
             ->through(fn (Session $session): array => $this->presentSession($session));
 
-        $totalSessions = (clone $baseQuery)->count();
-        $activeCount = (clone $baseQuery)->where('is_active', true)->count();
+        $stats = $this->sessions->statsFor($accessibleSchoolIds, [
+            'school_id' => $schoolFilter,
+        ]);
 
-        $activeSession = (clone $baseQuery)
-            ->with('school')
-            ->where('is_active', true)
-            ->first();
+        $activeSession = $this->sessions->activeSession($accessibleSchoolIds, [
+            'school_id' => $schoolFilter,
+        ]);
 
-        $schools = School::query()
-            ->whereIn('id', $accessibleSchoolIds)
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
+        $schools = $this->sessions->schoolOptions($accessibleSchoolIds);
 
         return Inertia::render('Sessions/Index', [
             'title' => 'Manajemen Sesi Ujian',
@@ -76,9 +61,9 @@ class SessionController extends Controller
                 'school_id' => $schoolFilter > 0 ? $schoolFilter : null,
             ],
             'stats' => [
-                'total' => $totalSessions,
+                'total' => $stats['total'],
                 'active' => $activeSession ? $this->presentSession($activeSession) : null,
-                'inactive' => $totalSessions - $activeCount,
+                'inactive' => $stats['inactive'],
             ],
         ]);
     }
@@ -94,16 +79,14 @@ class SessionController extends Controller
 
         $this->authorizeSchoolAccess($request->user(), (int) $data['school_id']);
 
-        $session = DB::transaction(
-            fn (): Session => Session::create([
-                'school_id' => (int) $data['school_id'],
-                'code' => strtoupper(trim((string) $data['code'])),
-                'name' => trim((string) $data['name']),
-                'start_time' => $data['start_time'],
-                'end_time' => $data['end_time'],
-                'is_active' => false,
-            ])
-        );
+        $session = $this->sessions->create([
+            'school_id' => (int) $data['school_id'],
+            'code' => strtoupper(trim((string) $data['code'])),
+            'name' => trim((string) $data['name']),
+            'start_time' => $data['start_time'],
+            'end_time' => $data['end_time'],
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -122,7 +105,7 @@ class SessionController extends Controller
 
         $data = $request->validated();
 
-        $session->update([
+        $session = $this->sessions->update($session, [
             'code' => isset($data['code']) ? strtoupper(trim((string) $data['code'])) : $session->code,
             'name' => isset($data['name']) ? trim((string) $data['name']) : $session->name,
             'start_time' => $data['start_time'] ?? $session->start_time,
@@ -145,13 +128,13 @@ class SessionController extends Controller
     {
         $this->authorizeSessionManage($request->user());
 
-        $session = Session::findOrFail($sessionId);
+        $session = $this->sessions->findOrFail((int) $sessionId);
 
         $this->authorizeRecordAccess($request->user(), $session);
 
         $wasActive = $session->is_active;
 
-        $session->update([
+        $this->sessions->update($session, [
             'is_active' => ! $wasActive,
         ]);
 
@@ -174,7 +157,7 @@ class SessionController extends Controller
 
         $name = $session->name;
 
-        $session->delete();
+        $this->sessions->delete($session);
 
         return back()->with('toast', [
             'type' => 'success',

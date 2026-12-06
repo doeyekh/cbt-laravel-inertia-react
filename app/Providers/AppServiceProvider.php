@@ -16,6 +16,7 @@ use App\Repositories\Contracts\QuestionBankRepositoryInterface;
 use App\Repositories\Contracts\QuestionRepositoryInterface;
 use App\Repositories\Contracts\RoomRepositoryInterface;
 use App\Repositories\Contracts\SchoolRepositoryInterface;
+use App\Repositories\Contracts\SessionRepositoryInterface;
 use App\Repositories\Contracts\SubjectRepositoryInterface;
 use App\Repositories\Contracts\SubjectTeacherRepositoryInterface;
 use App\Repositories\EloquentAcademicYearRepository;
@@ -28,6 +29,7 @@ use App\Repositories\EloquentQuestionBankRepository;
 use App\Repositories\EloquentQuestionRepository;
 use App\Repositories\EloquentRoomRepository;
 use App\Repositories\EloquentSchoolRepository;
+use App\Repositories\EloquentSessionRepository;
 use App\Repositories\EloquentSubjectRepository;
 use App\Repositories\EloquentSubjectTeacherRepository;
 use Illuminate\Support\Facades\Gate;
@@ -52,6 +54,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(QuestionBankRepositoryInterface::class, EloquentQuestionBankRepository::class);
         $this->app->bind(QuestionRepositoryInterface::class, EloquentQuestionRepository::class);
         $this->app->bind(RoomRepositoryInterface::class, EloquentRoomRepository::class);
+        $this->app->bind(SessionRepositoryInterface::class, EloquentSessionRepository::class);
     }
 
     /**
