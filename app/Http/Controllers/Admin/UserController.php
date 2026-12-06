@@ -8,9 +8,9 @@ use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Imports\UsersImport;
 use App\Models\User;
+use App\Repositories\Contracts\UserRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -19,6 +19,10 @@ use Throwable;
 
 class UserController extends Controller
 {
+    public function __construct(
+        private readonly UserRepositoryInterface $users,
+    ) {}
+
     /**
      * Display a paginated listing of users.
      */
@@ -26,17 +30,9 @@ class UserController extends Controller
     {
         $search = trim((string) $request->string('search'));
 
-        $users = User::query()
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('name', 'like', "%{$search}%")
-                        ->orWhere('username', 'like', "%{$search}%")
-                        ->orWhere('email', 'like', "%{$search}%");
-                });
-            })
-            ->latest()
-            ->paginate(5)
-            ->withQueryString();
+        $users = $this->users
+            ->paginate(['search' => $search])
+            ->through(fn (User $user): array => $this->presentUser($user));
 
         return Inertia::render('Users/Index', [
             'title' => 'Manajemen Pengguna',
@@ -51,11 +47,7 @@ class UserController extends Controller
                 ],
                 UserRole::cases()
             ),
-            'stats' => [
-                'total' => User::count(),
-                'active' => User::where('is_active', true)->count(),
-                'inactive' => User::where('is_active', false)->count(),
-            ],
+            'stats' => $this->users->statsFor(),
         ]);
     }
 
@@ -66,13 +58,11 @@ class UserController extends Controller
     {
         $data = $request->validated();
 
-        $user = DB::transaction(
-            fn (): User => User::create([
-                ...$data,
-                'password' => Hash::make($data['password']),
-                'is_active' => true,
-            ])
-        );
+        $user = $this->users->create([
+            ...$data,
+            'password' => Hash::make($data['password']),
+            'is_active' => true,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -151,7 +141,7 @@ class UserController extends Controller
             $updateData['password'] = Hash::make($data['password']);
         }
 
-        $user->update($updateData);
+        $user = $this->users->update($user, $updateData);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -165,9 +155,9 @@ class UserController extends Controller
      */
     public function toggleStatus(int $userId): RedirectResponse
     {
-        $user = User::findOrFail($userId);
+        $user = $this->users->findOrFail($userId);
 
-        $user->update([
+        $user = $this->users->update($user, [
             'is_active' => ! $user->is_active,
         ]);
 
@@ -195,7 +185,7 @@ class UserController extends Controller
 
         $name = $user->name;
 
-        $user->delete();
+        $this->users->delete($user);
 
         return back()->with('toast', [
             'type' => 'success',

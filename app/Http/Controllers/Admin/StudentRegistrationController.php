@@ -7,22 +7,24 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreStudentRegistrationRequest;
 use App\Http\Requests\Admin\UpdateStudentRegistrationRequest;
 use App\Models\AcademicYear;
-use App\Models\ClassMember;
-use App\Models\School;
 use App\Models\Student;
 use App\Models\StudentRegistration;
 use App\Models\User;
+use App\Repositories\Contracts\StudentRegistrationRepositoryInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class StudentRegistrationController extends Controller
 {
+    public function __construct(
+        private readonly StudentRegistrationRepositoryInterface $registrations,
+    ) {}
+
     /**
      * Display the school registrations of the given student.
      */
@@ -32,22 +34,11 @@ class StudentRegistrationController extends Controller
 
         $user = $request->user();
 
-        $registrations = $student->registrations()
-            ->with([
-                'school:id,name,code',
-                'entryAcademicYear:id,code,name',
-                'exitAcademicYear:id,code,name',
-            ])
-            ->orderByDesc('id')
-            ->get()
+        $registrations = $this->registrations->forStudent($student)
             ->map(fn (StudentRegistration $registration): array => $this->presentRegistration($registration))
             ->all();
 
-        $schools = School::query()
-            ->whereIn('id', $user->accessibleSchoolIds())
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
+        $schools = $this->registrations->schoolOptions($user->accessibleSchoolIds());
 
         return Inertia::render('Students/Registrations', [
             'title' => 'Registrasi Siswa',
@@ -93,30 +84,12 @@ class StudentRegistrationController extends Controller
             return response()->json(['data' => []]);
         }
 
-        $students = Student::query()
-            ->when(! $user->isAdministrator(), function ($query) use ($user): void {
-                $query->whereHas('registrations', function ($query) use ($user): void {
-                    $query->whereIn('school_id', $user->accessibleSchoolIds());
-                });
-            })
-            ->whereDoesntHave('registrations', function ($query) use ($schoolId): void {
-                $query->where('school_id', $schoolId);
-            })
-            ->where(function ($query) use ($search): void {
-                $query->where('name', 'like', "%{$search}%")
-                    ->orWhere('nisn', 'like', "%{$search}%")
-                    ->orWhereHas('registrations', function ($query) use ($search): void {
-                        $query->where('nis', 'like', "%{$search}%");
-                    });
-            })
-            ->with([
-                'registrations' => fn ($query) => $query
-                    ->with('school:id,name,code')
-                    ->orderByDesc('id'),
-            ])
-            ->orderBy('name')
-            ->limit(20)
-            ->get();
+        $students = $this->registrations->availableStudents(
+            $user->accessibleSchoolIds(),
+            $user->isAdministrator(),
+            $schoolId,
+            $search,
+        );
 
         return response()->json([
             'data' => $students->map(function (Student $student): array {
@@ -149,7 +122,7 @@ class StudentRegistrationController extends Controller
     {
         $this->authorizeStudentRecordManage($request->user(), $student);
 
-        $activeAcademicYear = AcademicYear::query()->where('is_active', true)->first();
+        $activeAcademicYear = $this->registrations->activeAcademicYear();
 
         if ($activeAcademicYear === null) {
             return back()->with('toast', [
@@ -160,15 +133,11 @@ class StudentRegistrationController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($request, $student, $activeAcademicYear): void {
-                $status = RegistrationStatus::from((string) $request->validated('status'));
+            $status = RegistrationStatus::from((string) $request->validated('status'));
 
-                if ($status === RegistrationStatus::Aktif) {
-                    $this->deactivateOtherRegistrations($student);
-                }
-
-                StudentRegistration::create([
-                    'student_id' => $student->id,
+            $this->registrations->createForStudent(
+                $student,
+                [
                     'school_id' => $request->validated('school_id'),
                     'nis' => strtoupper(trim((string) $request->validated('nis'))),
                     'entry_academic_year_id' => $activeAcademicYear->id,
@@ -177,8 +146,9 @@ class StudentRegistrationController extends Controller
                         : $request->validated('exit_academic_year_id'),
                     'status' => $status,
                     'registered_at' => now()->toDateString(),
-                ]);
-            });
+                ],
+                $status === RegistrationStatus::Aktif,
+            );
         } catch (UniqueConstraintViolationException) {
             return back()
                 ->withErrors(['school_id' => 'Data registrasi siswa tersebut sudah ada.'])
@@ -201,14 +171,11 @@ class StudentRegistrationController extends Controller
         $this->authorizeStudentRecordManage($request->user(), $student);
 
         try {
-            DB::transaction(function () use ($request, $student, $registration): void {
-                $status = RegistrationStatus::from((string) $request->validated('status'));
+            $status = RegistrationStatus::from((string) $request->validated('status'));
 
-                if ($status === RegistrationStatus::Aktif) {
-                    $this->deactivateOtherRegistrations($student, $registration->id);
-                }
-
-                $registration->update([
+            $this->registrations->updateForStudent(
+                $registration,
+                [
                     'school_id' => $request->validated('school_id'),
                     'nis' => strtoupper(trim((string) $request->validated('nis'))),
                     'entry_academic_year_id' => $request->validated('entry_academic_year_id'),
@@ -216,8 +183,9 @@ class StudentRegistrationController extends Controller
                         ? null
                         : $request->validated('exit_academic_year_id'),
                     'status' => $status,
-                ]);
-            });
+                ],
+                $status === RegistrationStatus::Aktif,
+            );
         } catch (UniqueConstraintViolationException) {
             return back()
                 ->withErrors(['school_id' => 'Data registrasi siswa tersebut sudah ada.'])
@@ -247,14 +215,7 @@ class StudentRegistrationController extends Controller
             ]);
         }
 
-        $hasClassMember = ClassMember::query()
-            ->where('student_id', $student->id)
-            ->whereHas('schoolClass', function ($query) use ($registration): void {
-                $query->where('school_id', $registration->school_id);
-            })
-            ->exists();
-
-        if ($hasClassMember) {
+        if ($this->registrations->hasClassMemberInSchool($student, (int) $registration->school_id)) {
             return back()->with('toast', [
                 'type' => 'error',
                 'title' => 'Tidak Dapat Dihapus',
@@ -262,30 +223,13 @@ class StudentRegistrationController extends Controller
             ]);
         }
 
-        $registration->delete();
+        $this->registrations->delete($registration);
 
         return back()->with('toast', [
             'type' => 'success',
             'title' => 'Registrasi Dihapus',
             'description' => "Registrasi sekolah untuk \"{$student->name}\" telah dihapus.",
         ]);
-    }
-
-    /**
-     * Mark the student's other active registrations as transferred.
-     */
-    private function deactivateOtherRegistrations(Student $student, ?int $ignoreRegistrationId = null): void
-    {
-        StudentRegistration::query()
-            ->where('student_id', $student->id)
-            ->where('status', RegistrationStatus::Aktif->value)
-            ->when($ignoreRegistrationId !== null, fn ($query) => $query->whereKeyNot($ignoreRegistrationId))
-            ->update([
-                'status' => RegistrationStatus::Pindah->value,
-                'exit_academic_year_id' => AcademicYear::query()
-                    ->where('is_active', true)
-                    ->value('id'),
-            ]);
     }
 
     /**
@@ -312,9 +256,7 @@ class StudentRegistrationController extends Controller
         }
 
         if ($user->isSchoolAdmin() || $user->isHeadmaster()) {
-            $hasAccess = $student->registrations()
-                ->whereIn('school_id', $user->accessibleSchoolIds())
-                ->exists();
+            $hasAccess = $this->registrations->hasRegistrationInSchools($student, $user->accessibleSchoolIds());
 
             if ($hasAccess) {
                 return;
@@ -337,9 +279,7 @@ class StudentRegistrationController extends Controller
             abort(403);
         }
 
-        $hasAccess = $student->registrations()
-            ->whereIn('school_id', $user->accessibleSchoolIds())
-            ->exists();
+        $hasAccess = $this->registrations->hasRegistrationInSchools($student, $user->accessibleSchoolIds());
 
         if (! $hasAccess) {
             abort(403);
@@ -376,10 +316,7 @@ class StudentRegistrationController extends Controller
      */
     private function academicYearOptions(): array
     {
-        return AcademicYear::query()
-            ->orderByDesc('is_active')
-            ->orderByDesc('code')
-            ->get(['id', 'code', 'name', 'semester', 'is_active'])
+        return $this->registrations->academicYearOptions()
             ->map(fn (AcademicYear $academicYear): array => [
                 'id' => $academicYear->id,
                 'code' => $academicYear->code,

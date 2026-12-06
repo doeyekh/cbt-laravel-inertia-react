@@ -4,16 +4,8 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Admin\Concerns\AuthorizesExamParticipantAccess;
 use App\Http\Controllers\Controller;
-use App\Models\AcademicYear;
 use App\Models\ClassMember;
-use App\Models\ExamPackage;
-use App\Models\ExamParticipant;
-use App\Models\ExamSchedule;
-use App\Models\Room;
-use App\Models\School;
-use App\Models\SchoolClass;
-use App\Models\Session;
-use App\Models\Subject;
+use App\Repositories\Contracts\NominalListRepositoryInterface;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\Request;
@@ -24,6 +16,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class NominalListController extends Controller
 {
     use AuthorizesExamParticipantAccess;
+
+    public function __construct(
+        private readonly NominalListRepositoryInterface $nominalLists,
+    ) {}
 
     /**
      * Display the nominal list (daftar peserta) per class.
@@ -123,34 +119,22 @@ class NominalListController extends Controller
         }
 
         if ($academicYearId <= 0) {
-            $academicYearId = (int) (AcademicYear::active()?->id ?? 0);
+            $academicYearId = (int) ($this->nominalLists->activeAcademicYear()?->id ?? 0);
         }
 
-        $query = ClassMember::query()
-            ->whereHas('schoolClass', fn ($query) => $query->whereIn('school_id', $schoolIds))
-            ->when($academicYearId > 0, fn ($query) => $query->where('academic_year_id', $academicYearId))
-            ->when($classId > 0, fn ($query) => $query->where('class_id', $classId))
-            ->when($search !== '', fn ($query) => $query->whereHas('student', function ($query) use ($search): void {
-                $query->where('name', 'like', "%{$search}%")
-                    ->orWhere('nisn', 'like', "%{$search}%");
-            }))
-            ->with([
-                'student:id,name,nisn',
-                'schoolClass:id,name',
-            ])
-            ->orderBy('student_id');
+        $filters = [
+            'academic_year_id' => $academicYearId,
+            'class_id' => $classId,
+            'search' => $search,
+        ];
 
         $classMembers = $paginate
-            ? $query->paginate(25)->withQueryString()
-            : $query->get();
+            ? $this->nominalLists->paginateClassMembers($schoolIds, $filters)
+            : $this->nominalLists->classMembers($schoolIds, $filters);
 
         $transform = function (ClassMember $classMember) use ($academicYearId): array {
             $student = $classMember->student;
-            $participant = ExamParticipant::query()
-                ->with(['session:id,name', 'room:id,name'])
-                ->where('academic_year_id', $academicYearId)
-                ->where('student_id', $student->id)
-                ->first();
+            $participant = $this->nominalLists->participantFor($academicYearId, (int) $student->id);
 
             return [
                 'student_id' => $student->id,
@@ -170,40 +154,16 @@ class NominalListController extends Controller
             ? $classMembers->through($transform)
             : $classMembers->map($transform);
 
-        $academicYearIds = ExamPackage::query()
-            ->whereIn('school_id', $schoolIds)
-            ->distinct()
-            ->pluck('academic_year_id');
-        $subjectIds = ExamSchedule::query()
-            ->whereHas('examPackage', fn ($query) => $query->whereIn('school_id', $schoolIds))
-            ->distinct()
-            ->pluck('subject_id');
+        $options = $this->nominalLists->filterOptions($schoolIds, $academicYearId);
 
         return [
             'participants' => $participants,
-            'subjects' => Subject::query()
-                ->whereIn('id', $subjectIds)
-                ->orderBy('name')
-                ->get(['id', 'name']),
-            'classes' => SchoolClass::query()
-                ->whereIn('school_id', $schoolIds)
-                ->when($academicYearId > 0, fn ($query) => $query->where('academic_year_id', $academicYearId))
-                ->orderBy('name')
-                ->get(['id', 'school_id', 'academic_year_id', 'code', 'name']),
-            'schools' => School::query()
-                ->whereIn('id', $schoolIds)
-                ->whereNull('deleted_at')
-                ->orderBy('name')
-                ->get(['id', 'name']),
-            'sessions' => Session::query()
-                ->whereIn('school_id', $schoolIds)
-                ->orderBy('start_time')
-                ->get(['id', 'school_id', 'code', 'name', 'start_time', 'end_time', 'is_active']),
-            'rooms' => Room::query()
-                ->whereIn('school_id', $schoolIds)
-                ->orderBy('name')
-                ->get(['id', 'school_id', 'code', 'name', 'capacity', 'is_active']),
-            'activeAcademicYear' => AcademicYear::active()?->only(['id', 'code', 'name']),
+            'subjects' => $options['subjects'],
+            'classes' => $options['classes'],
+            'schools' => $options['schools'],
+            'sessions' => $options['sessions'],
+            'rooms' => $options['rooms'],
+            'activeAcademicYear' => $this->nominalLists->activeAcademicYear()?->only(['id', 'code', 'name']),
             'filters' => [
                 'school_id' => $schoolId > 0 ? $schoolId : null,
                 'academic_year_id' => $academicYearId > 0 ? $academicYearId : null,

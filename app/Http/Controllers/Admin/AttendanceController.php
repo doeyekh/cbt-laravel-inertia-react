@@ -5,15 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\ExamAttendanceStatus;
 use App\Http\Controllers\Admin\Concerns\AuthorizesExamParticipantAccess;
 use App\Http\Controllers\Controller;
-use App\Models\AcademicYear;
 use App\Models\ClassMember;
 use App\Models\ExamAttendance;
-use App\Models\ExamParticipant;
 use App\Models\ExamSchedule;
-use App\Models\Room;
-use App\Models\School;
-use App\Models\SchoolClass;
-use App\Models\Session;
+use App\Repositories\Contracts\AttendanceRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -22,6 +17,10 @@ use Inertia\Response;
 class AttendanceController extends Controller
 {
     use AuthorizesExamParticipantAccess;
+
+    public function __construct(
+        private readonly AttendanceRepositoryInterface $attendances,
+    ) {}
 
     /**
      * Display the attendance list for an exam schedule.
@@ -55,22 +54,15 @@ class AttendanceController extends Controller
         }
 
         if ($academicYearId <= 0) {
-            $academicYearId = (int) (AcademicYear::active()?->id ?? 0);
+            $academicYearId = (int) ($this->attendances->activeAcademicYear()?->id ?? 0);
         }
 
-        $schedulesQuery = ExamSchedule::query()
-            ->with(['examPackage', 'subject', 'schoolClass', 'session', 'room'])
-            ->whereHas('examPackage', fn ($query) => $query->whereIn('school_id', $schoolIds))
-            ->when($academicYearId > 0, fn ($query) => $query
-                ->whereHas('examPackage', fn ($packageQuery) => $packageQuery
-                    ->where('academic_year_id', $academicYearId)))
-            ->when($classId > 0, fn ($query) => $query->where('class_id', $classId))
-            ->when($sessionId > 0, fn ($query) => $query->where('session_id', $sessionId))
-            ->when($roomId > 0, fn ($query) => $query->where('room_id', $roomId))
-            ->orderBy('exam_date')
-            ->orderBy('open_time');
-
-        $schedules = $schedulesQuery->get();
+        $schedules = $this->attendances->schedules($schoolIds, [
+            'academic_year_id' => $academicYearId,
+            'class_id' => $classId,
+            'session_id' => $sessionId,
+            'room_id' => $roomId,
+        ]);
 
         $participants = collect();
         $selectedSchedule = null;
@@ -85,16 +77,9 @@ class AttendanceController extends Controller
                 (int) $selectedSchedule->examPackage?->school_id,
             );
 
-            $classMembers = ClassMember::query()
-                ->where('class_id', $selectedSchedule->class_id)
-                ->where('academic_year_id', $selectedSchedule->examPackage->academic_year_id)
-                ->with(['student:id,name,nisn', 'schoolClass:id,name'])
-                ->orderBy('student_id')
-                ->get();
+            $classMembers = $this->attendances->classMembersFor($selectedSchedule);
 
-            $existingAttendances = ExamAttendance::query()
-                ->where('exam_schedule_id', $scheduleId)
-                ->get()
+            $existingAttendances = $this->attendances->attendancesFor($scheduleId)
                 ->keyBy('exam_participant_id');
 
             $participants = $classMembers->map(function (ClassMember $classMember) use (
@@ -102,11 +87,7 @@ class AttendanceController extends Controller
                 $existingAttendances,
             ): array {
                 $student = $classMember->student;
-                $participant = ExamParticipant::query()
-                    ->where('school_id', $selectedSchedule->examPackage->school_id)
-                    ->where('academic_year_id', $selectedSchedule->examPackage->academic_year_id)
-                    ->where('student_id', $student->id)
-                    ->first();
+                $participant = $this->attendances->participantFor($selectedSchedule, (int) $student->id);
 
                 $attendance = $existingAttendances->get($participant?->id);
 
@@ -168,25 +149,11 @@ class AttendanceController extends Controller
                 'exam_schedule_id' => $scheduleId > 0 ? $scheduleId : null,
                 'status' => $statusFilter !== '' ? $statusFilter : null,
             ],
-            'schools' => School::query()
-                ->whereIn('id', $schoolIds)
-                ->whereNull('deleted_at')
-                ->orderBy('name')
-                ->get(['id', 'name']),
-            'classes' => SchoolClass::query()
-                ->whereIn('school_id', $schoolIds)
-                ->when($academicYearId > 0, fn ($query) => $query->where('academic_year_id', $academicYearId))
-                ->orderBy('name')
-                ->get(['id', 'school_id', 'academic_year_id', 'code', 'name']),
-            'sessions' => Session::query()
-                ->whereIn('school_id', $schoolIds)
-                ->orderBy('start_time')
-                ->get(['id', 'school_id', 'code', 'name', 'start_time', 'end_time', 'is_active']),
-            'rooms' => Room::query()
-                ->whereIn('school_id', $schoolIds)
-                ->orderBy('name')
-                ->get(['id', 'school_id', 'code', 'name', 'capacity', 'is_active']),
-            'activeAcademicYear' => AcademicYear::active()?->only(['id', 'code', 'name']),
+            'schools' => $this->attendances->schoolOptions($schoolIds),
+            'classes' => $this->attendances->classOptions($schoolIds, $academicYearId),
+            'sessions' => $this->attendances->sessionOptions($schoolIds),
+            'rooms' => $this->attendances->roomOptions($schoolIds),
+            'activeAcademicYear' => $this->attendances->activeAcademicYear()?->only(['id', 'code', 'name']),
         ]);
     }
 
@@ -205,44 +172,14 @@ class AttendanceController extends Controller
             'attendances.*.status' => ['required', 'string', 'in:'.implode(',', array_column(ExamAttendanceStatus::cases(), 'value'))],
         ]);
 
-        $schedule = ExamSchedule::with('examPackage')->findOrFail($request->integer('exam_schedule_id'));
+        $schedule = $this->attendances->findScheduleOrFail($request->integer('exam_schedule_id'));
 
         $this->authorizeParticipantSchoolAccess(
             $request->user(),
             (int) $schedule->examPackage?->school_id,
         );
 
-        $saved = 0;
-
-        foreach ($request->array('attendances') as $record) {
-            $participantId = (int) $record['exam_participant_id'];
-            $status = $record['status'];
-
-            $existing = ExamAttendance::query()
-                ->where('exam_schedule_id', $schedule->id)
-                ->where('exam_participant_id', $participantId)
-                ->first();
-
-            $checkInTime = $status === ExamAttendanceStatus::Hadir->value
-                ? now()
-                : null;
-
-            if ($existing) {
-                $existing->update([
-                    'status' => $status,
-                    'check_in_time' => $checkInTime,
-                ]);
-            } else {
-                ExamAttendance::query()->create([
-                    'exam_schedule_id' => $schedule->id,
-                    'exam_participant_id' => $participantId,
-                    'status' => $status,
-                    'check_in_time' => $checkInTime,
-                ]);
-            }
-
-            $saved++;
-        }
+        $saved = $this->attendances->saveAttendances($schedule, $request->array('attendances'));
 
         return back()->with('toast', [
             'type' => 'success',
@@ -262,13 +199,13 @@ class AttendanceController extends Controller
             'status' => ['required', 'string', 'in:'.implode(',', array_column(ExamAttendanceStatus::cases(), 'value'))],
         ]);
 
-        $attendance->load('participant');
+        $attendance = $this->attendances->loadParticipant($attendance);
 
         $this->authorizeParticipantAccess($request->user(), $attendance->participant);
 
         $status = (string) $request->string('status');
 
-        $attendance->update([
+        $attendance = $this->attendances->update($attendance, [
             'status' => $status,
             'check_in_time' => $status === ExamAttendanceStatus::Hadir->value
                 ? ($attendance->check_in_time ?? now())

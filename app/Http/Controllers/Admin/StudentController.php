@@ -11,15 +11,13 @@ use App\Http\Requests\Admin\StoreStudentRequest;
 use App\Http\Requests\Admin\UpdateStudentRequest;
 use App\Imports\StudentsImport;
 use App\Models\AcademicYear;
-use App\Models\School;
-use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\StudentRegistration;
 use App\Models\User;
+use App\Repositories\Contracts\StudentRepositoryInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -28,6 +26,10 @@ use Throwable;
 
 class StudentController extends Controller
 {
+    public function __construct(
+        private readonly StudentRepositoryInterface $students,
+    ) {}
+
     /**
      * Display a paginated listing of students.
      */
@@ -43,7 +45,7 @@ class StudentController extends Controller
 
         $user = $request->user();
         $accessibleSchoolIds = $user->accessibleSchoolIds();
-        $activeAcademicYearId = $this->activeAcademicYearId();
+        $activeAcademicYearId = $this->students->activeAcademicYearId();
 
         $search = trim((string) $request->string('search'));
         $schoolFilter = $request->integer('school_id');
@@ -51,89 +53,27 @@ class StudentController extends Controller
         $statusFilter = RegistrationStatus::tryFrom((string) $request->string('status'));
         $genderFilter = Gender::tryFrom((string) $request->string('gender'));
 
-        $query = Student::query()
-            ->when(! $user->isAdministrator(), function ($query) use ($accessibleSchoolIds): void {
-                $query->whereHas('registrations', function ($query) use ($accessibleSchoolIds): void {
-                    $query->whereIn('school_id', $accessibleSchoolIds);
-                });
-            })
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('name', 'like', "%{$search}%")
-                        ->orWhere('nisn', 'like', "%{$search}%")
-                        ->orWhereHas('registrations', function ($query) use ($search): void {
-                            $query->where('nis', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->when($schoolFilter > 0, function ($query) use ($schoolFilter): void {
-                $query->whereHas('registrations', function ($query) use ($schoolFilter): void {
-                    $query->where('school_id', $schoolFilter);
-                });
-            })
-            ->when($classFilter > 0, function ($query) use ($classFilter): void {
-                $query->whereHas('classMembers', function ($query) use ($classFilter): void {
-                    $query->where('class_id', $classFilter);
-                });
-            })
-            ->when($genderFilter !== null, function ($query) use ($genderFilter): void {
-                $query->where('gender', $genderFilter->value);
-            })
-            ->when($statusFilter !== null, function ($query) use ($statusFilter): void {
-                $query->whereHas('registrations', function ($query) use ($statusFilter): void {
-                    $query->where('status', $statusFilter->value);
-                });
-            });
+        $filters = [
+            'search' => $search,
+            'school_id' => $schoolFilter,
+            'class_id' => $classFilter,
+            'gender' => $genderFilter?->value,
+            'status' => $statusFilter?->value,
+        ];
 
-        $totalStudents = (clone $query)->count();
+        $stats = $this->students->statsFor($accessibleSchoolIds, $user->isAdministrator(), $filters);
 
-        $activeStudents = (clone $query)
-            ->whereHas('registrations', function ($query): void {
-                $query->where('status', RegistrationStatus::Aktif->value);
-            })
-            ->count();
-
-        $query
-            ->when($scope === 'active', function ($query): void {
-                $query->whereHas('registrations', function ($query): void {
-                    $query->where('status', RegistrationStatus::Aktif->value);
-                });
-            })
-            ->when($scope === 'alumni', function ($query): void {
-                $query->whereDoesntHave('registrations', function ($query): void {
-                    $query->where('status', RegistrationStatus::Aktif->value);
-                });
-            });
-
-        $students = $query
-            ->with([
-                'registrations' => fn ($query) => $query
-                    ->with([
-                        'school:id,name,code',
-                        'entryAcademicYear:id,code,name',
-                        'exitAcademicYear:id,code,name',
-                    ])
-                    ->orderByDesc('id'),
-                'classMembers' => fn ($query) => $query
-                    ->where('academic_year_id', $activeAcademicYearId)
-                    ->with('schoolClass:id,code,name'),
-            ])
-            ->latest()
-            ->paginate(10)
-            ->withQueryString()
+        $students = $this->students
+            ->paginate(
+                $accessibleSchoolIds,
+                $user->isAdministrator(),
+                [...$filters, 'scope' => $scope],
+                $activeAcademicYearId,
+            )
             ->through(fn (Student $student): array => $this->presentStudent($student));
 
-        $schools = School::query()
-            ->whereIn('id', $accessibleSchoolIds)
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
-
-        $classes = SchoolClass::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->where('academic_year_id', $activeAcademicYearId)
-            ->orderBy('name')
-            ->get(['id', 'code', 'name']);
+        $schools = $this->students->schoolOptions($accessibleSchoolIds);
+        $classes = $this->students->classOptions($accessibleSchoolIds, $activeAcademicYearId);
 
         return Inertia::render('Students/Index', [
             'title' => match ($scope) {
@@ -156,9 +96,9 @@ class StudentController extends Controller
             'statuses' => $this->statusOptions($scope),
             'academicYears' => $this->academicYearOptions(),
             'stats' => [
-                'total' => $totalStudents,
-                'active' => $activeStudents,
-                'inactive' => $totalStudents - $activeStudents,
+                'total' => $stats['total'],
+                'active' => $stats['active'],
+                'inactive' => $stats['inactive'],
             ],
         ]);
     }
@@ -189,20 +129,14 @@ class StudentController extends Controller
         $user = $request->user();
         $studentIds = $request->validated('student_ids');
 
-        $query = StudentRegistration::query()
-            ->whereIn('student_id', $studentIds)
-            ->where('status', RegistrationStatus::Aktif->value);
+        $exitAcademicYearId = $this->students->activeAcademicYearId();
 
-        if (! $user->isAdministrator()) {
-            $query->whereIn('school_id', $user->accessibleSchoolIds());
-        }
-
-        $exitAcademicYearId = $this->activeAcademicYearId();
-
-        $updated = $query->update([
-            'status' => RegistrationStatus::Lulus->value,
-            'exit_academic_year_id' => $exitAcademicYearId > 0 ? $exitAcademicYearId : null,
-        ]);
+        $updated = $this->students->graduateRegistrations(
+            $studentIds,
+            $user->isAdministrator(),
+            $user->accessibleSchoolIds(),
+            $exitAcademicYearId > 0 ? $exitAcademicYearId : null,
+        );
 
         if ($updated === 0) {
             return back()->with('toast', [
@@ -230,7 +164,7 @@ class StudentController extends Controller
     {
         $this->authorizeStudentManage($request->user());
 
-        $activeAcademicYear = AcademicYear::query()->where('is_active', true)->first();
+        $activeAcademicYear = $this->students->activeAcademicYear();
 
         if ($activeAcademicYear === null) {
             return back()
@@ -250,8 +184,8 @@ class StudentController extends Controller
         }
 
         try {
-            $student = DB::transaction(function () use ($request, $photoPath, $activeAcademicYear): Student {
-                $student = Student::create([
+            $student = $this->students->createWithRegistration(
+                [
                     'nisn' => $request->validated('nisn') ?: null,
                     'name' => trim((string) $request->validated('name')),
                     'gender' => $request->validated('gender'),
@@ -266,10 +200,8 @@ class StudentController extends Controller
                     'mother_phone' => $request->validated('mother_phone') ?: null,
                     'parent_address' => $request->validated('parent_address') ?: null,
                     'parent_bio' => $request->validated('parent_bio') ?: null,
-                ]);
-
-                StudentRegistration::create([
-                    'student_id' => $student->id,
+                ],
+                [
                     'school_id' => $request->validated('school_id'),
                     'nis' => strtoupper(trim((string) $request->validated('nis'))),
                     'entry_academic_year_id' => $activeAcademicYear->id,
@@ -278,10 +210,8 @@ class StudentController extends Controller
                         : $request->validated('exit_academic_year_id'),
                     'status' => $request->validated('status'),
                     'registered_at' => now()->toDateString(),
-                ]);
-
-                return $student;
-            });
+                ],
+            );
         } catch (UniqueConstraintViolationException) {
             if ($photoPath !== null) {
                 Storage::disk('public')->delete($photoPath);
@@ -306,7 +236,7 @@ class StudentController extends Controller
     {
         $this->authorizeStudentManage($request->user());
 
-        $activeAcademicYear = AcademicYear::query()->where('is_active', true)->first();
+        $activeAcademicYear = $this->students->activeAcademicYear();
 
         if ($activeAcademicYear === null) {
             return back()->with('toast', [
@@ -368,7 +298,7 @@ class StudentController extends Controller
             $photoPath = $request->file('photo')->store('students/photos', 'public');
         }
 
-        $student->update([
+        $student = $this->students->update($student, [
             'nisn' => $request->validated('nisn') ?: null,
             'name' => trim((string) $request->validated('name')),
             'gender' => $request->validated('gender'),
@@ -403,9 +333,7 @@ class StudentController extends Controller
     {
         $this->authorizeStudentRecordManage($request->user(), $student);
 
-        $hasActiveRegistration = $student->registrations()
-            ->where('status', RegistrationStatus::Aktif->value)
-            ->exists();
+        $hasActiveRegistration = $this->students->hasActiveRegistration($student);
 
         if ($hasActiveRegistration) {
             return back()->with('toast', [
@@ -415,7 +343,7 @@ class StudentController extends Controller
             ]);
         }
 
-        if ($student->classMembers()->exists()) {
+        if ($this->students->hasClassMembers($student)) {
             return back()->with('toast', [
                 'type' => 'error',
                 'title' => 'Tidak Dapat Dihapus',
@@ -425,7 +353,7 @@ class StudentController extends Controller
 
         $name = $student->name;
 
-        $student->delete();
+        $this->students->delete($student);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -473,9 +401,7 @@ class StudentController extends Controller
             return;
         }
 
-        $hasAccess = $student->registrations()
-            ->whereIn('school_id', $user->accessibleSchoolIds())
-            ->exists();
+        $hasAccess = $this->students->hasRegistrationInSchools($student, $user->accessibleSchoolIds());
 
         if (! $hasAccess) {
             abort(403);
@@ -541,27 +467,13 @@ class StudentController extends Controller
     }
 
     /**
-     * Get the active academic year identifier.
-     */
-    private function activeAcademicYearId(): int
-    {
-        return (int) (AcademicYear::query()
-            ->where('is_active', true)
-            ->value('id')
-            ?? AcademicYear::query()->orderByDesc('code')->value('id'));
-    }
-
-    /**
      * Get the academic year options for the entry year selector.
      *
      * @return array<int, array<string, mixed>>
      */
     private function academicYearOptions(): array
     {
-        return AcademicYear::query()
-            ->orderByDesc('is_active')
-            ->orderByDesc('code')
-            ->get(['id', 'code', 'name', 'semester', 'is_active'])
+        return $this->students->academicYearOptions()
             ->map(fn (AcademicYear $academicYear): array => [
                 'id' => $academicYear->id,
                 'code' => $academicYear->code,

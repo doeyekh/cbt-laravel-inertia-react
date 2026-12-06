@@ -6,16 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreAssessmentTypeRequest;
 use App\Http\Requests\Admin\UpdateAssessmentTypeRequest;
 use App\Models\AssessmentType;
-use App\Models\School;
 use App\Models\User;
+use App\Repositories\Contracts\AssessmentTypeRepositoryInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class AssessmentTypeController extends Controller
 {
+    public function __construct(
+        private readonly AssessmentTypeRepositoryInterface $assessmentTypes,
+    ) {}
+
     /**
      * Display a paginated listing of assessment types.
      */
@@ -32,42 +35,22 @@ class AssessmentTypeController extends Controller
             $schoolFilter = 0;
         }
 
-        $baseQuery = AssessmentType::query()
-            ->whereIn('school_id', $accessibleSchoolIds)
-            ->when($schoolFilter > 0, fn ($query) => $query->where('school_id', $schoolFilter));
-
-        $assessmentTypesPaginator = (clone $baseQuery)
-            ->with('school')
-            ->when($search !== '', function ($query) use ($search): void {
-                $query->where(function ($query) use ($search): void {
-                    $query->where('code', 'like', "%{$search}%")
-                        ->orWhere('name', 'like', "%{$search}%")
-                        ->orWhere('description', 'like', "%{$search}%")
-                        ->orWhereHas('school', function ($query) use ($search): void {
-                            $query->where('name', 'like', "%{$search}%")
-                                ->orWhere('code', 'like', "%{$search}%");
-                        });
-                });
-            })
-            ->latest()
-            ->paginate(5)
-            ->withQueryString()
+        $assessmentTypesPaginator = $this->assessmentTypes
+            ->paginate($accessibleSchoolIds, [
+                'search' => $search,
+                'school_id' => $schoolFilter,
+            ])
             ->through(fn (AssessmentType $assessmentType): array => $this->presentAssessmentType($assessmentType));
 
-        $totalAssessmentTypes = (clone $baseQuery)->count();
-        $activeCount = (clone $baseQuery)->where('is_active', true)->count();
-        $totalWeight = (float) (clone $baseQuery)->sum('weight');
+        $stats = $this->assessmentTypes->statsFor($accessibleSchoolIds, [
+            'school_id' => $schoolFilter,
+        ]);
 
-        $activeAssessmentType = (clone $baseQuery)
-            ->with('school')
-            ->where('is_active', true)
-            ->first();
+        $activeAssessmentType = $this->assessmentTypes->activeAssessmentType($accessibleSchoolIds, [
+            'school_id' => $schoolFilter,
+        ]);
 
-        $schools = School::query()
-            ->whereIn('id', $accessibleSchoolIds)
-            ->whereNull('deleted_at')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_active']);
+        $schools = $this->assessmentTypes->schoolOptions($accessibleSchoolIds);
 
         return Inertia::render('AssessmentTypes/Index', [
             'title' => 'Manajemen Jenis Penilaian',
@@ -78,10 +61,10 @@ class AssessmentTypeController extends Controller
                 'school_id' => $schoolFilter > 0 ? $schoolFilter : null,
             ],
             'stats' => [
-                'total' => $totalAssessmentTypes,
+                'total' => $stats['total'],
                 'active' => $activeAssessmentType ? $this->presentAssessmentType($activeAssessmentType) : null,
-                'inactive' => $totalAssessmentTypes - $activeCount,
-                'total_weight' => round($totalWeight, 2),
+                'inactive' => $stats['inactive'],
+                'total_weight' => $stats['total_weight'],
             ],
         ]);
     }
@@ -97,16 +80,14 @@ class AssessmentTypeController extends Controller
 
         $this->authorizeSchoolAccess($request->user(), (int) $data['school_id']);
 
-        $assessmentType = DB::transaction(
-            fn (): AssessmentType => AssessmentType::create([
-                'school_id' => (int) $data['school_id'],
-                'code' => strtoupper(trim((string) $data['code'])),
-                'name' => trim((string) $data['name']),
-                'description' => $data['description'] ?? null,
-                'weight' => (float) $data['weight'],
-                'is_active' => false,
-            ])
-        );
+        $assessmentType = $this->assessmentTypes->create([
+            'school_id' => (int) $data['school_id'],
+            'code' => strtoupper(trim((string) $data['code'])),
+            'name' => trim((string) $data['name']),
+            'description' => $data['description'] ?? null,
+            'weight' => (float) $data['weight'],
+            'is_active' => false,
+        ]);
 
         return back()->with('toast', [
             'type' => 'success',
@@ -125,7 +106,7 @@ class AssessmentTypeController extends Controller
 
         $data = $request->validated();
 
-        $assessmentType->update([
+        $this->assessmentTypes->update($assessmentType, [
             'code' => isset($data['code']) ? strtoupper(trim((string) $data['code'])) : $assessmentType->code,
             'name' => isset($data['name']) ? trim((string) $data['name']) : $assessmentType->name,
             'description' => array_key_exists('description', $data) ? $data['description'] : $assessmentType->description,
@@ -147,13 +128,13 @@ class AssessmentTypeController extends Controller
     {
         $this->authorizeAssessmentManage($request->user());
 
-        $assessmentType = AssessmentType::findOrFail($assessmentTypeId);
+        $assessmentType = $this->assessmentTypes->findOrFail($assessmentTypeId);
 
         $this->authorizeRecordAccess($request->user(), $assessmentType);
 
         $wasActive = $assessmentType->is_active;
 
-        $assessmentType->update([
+        $assessmentType = $this->assessmentTypes->update($assessmentType, [
             'is_active' => ! $wasActive,
         ]);
 
@@ -176,7 +157,7 @@ class AssessmentTypeController extends Controller
 
         $name = $assessmentType->name;
 
-        $assessmentType->delete();
+        $this->assessmentTypes->delete($assessmentType);
 
         return back()->with('toast', [
             'type' => 'success',

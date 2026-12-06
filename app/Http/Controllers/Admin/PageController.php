@@ -3,15 +3,12 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\ExamAttemptStatus;
-use App\Enums\ExamPackageStatus;
-use App\Enums\ExamScheduleStatus;
 use App\Http\Controllers\Controller;
 use App\Models\ExamAnswer;
 use App\Models\ExamAttempt;
 use App\Models\ExamParticipant;
 use App\Models\ExamSchedule;
-use App\Models\Question;
-use App\Models\Room;
+use App\Repositories\Contracts\PageRepositoryInterface;
 use App\Services\ExamScheduleAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -20,61 +17,26 @@ use Inertia\Response;
 
 class PageController extends Controller
 {
+    public function __construct(
+        private readonly PageRepositoryInterface $pages,
+    ) {}
+
     public function dashboard(Request $request): Response
     {
         $now = now();
         $schoolIds = $request->user()->accessibleSchoolIds();
-        $activeScheduleQuery = ExamSchedule::query()
-            ->where('status', ExamScheduleStatus::Aktif)
-            ->whereHas('examPackage', fn ($query) => $query
-                ->where('status', ExamPackageStatus::Aktif)
-                ->whereIn('school_id', $schoolIds));
-        $todayScheduleCount = (clone $activeScheduleQuery)
-            ->whereDate('exam_date', $now->toDateString())
-            ->count();
-        $activeScheduleIds = (clone $activeScheduleQuery)
-            ->whereDate('exam_date', $now->toDateString())
-            ->whereTime('open_time', '<=', $now->format('H:i:s'))
-            ->whereTime('close_time', '>=', $now->format('H:i:s'))
-            ->pluck('id');
-        $upcomingSchedules = (clone $activeScheduleQuery)
-            ->where(function ($query) use ($now): void {
-                $query
-                    ->whereDate('exam_date', '>', $now->toDateString())
-                    ->orWhere(function ($todayQuery) use ($now): void {
-                        $todayQuery
-                            ->whereDate('exam_date', $now->toDateString())
-                            ->whereTime('close_time', '>=', $now->format('H:i:s'));
-                    });
-            })
-            ->with([
-                'examPackage:id,name,code',
-                'subject:id,name',
-                'schoolClass:id,name',
-            ])
-            ->orderBy('exam_date')
-            ->orderBy('open_time')
-            ->limit(5)
-            ->get();
+
+        $dashboard = $this->pages->dashboard($schoolIds, $now);
 
         return Inertia::render('Home', [
             'title' => 'Beranda - CBT Panel',
             'dashboardStats' => [
-                'participant_count' => ExamParticipant::query()
-                    ->whereIn('school_id', $schoolIds)
-                    ->distinct()
-                    ->count('student_id'),
-                'active_room_count' => Room::query()
-                    ->whereIn('school_id', $schoolIds)
-                    ->where('is_active', true)
-                    ->count(),
-                'today_schedule_count' => $todayScheduleCount,
-                'active_attempt_count' => ExamAttempt::query()
-                    ->whereIn('exam_schedule_id', $activeScheduleIds)
-                    ->where('status', ExamAttemptStatus::InProgress)
-                    ->count(),
+                'participant_count' => $dashboard['participant_count'],
+                'active_room_count' => $dashboard['active_room_count'],
+                'today_schedule_count' => $dashboard['today_schedule_count'],
+                'active_attempt_count' => $dashboard['active_attempt_count'],
             ],
-            'upcomingSchedules' => $upcomingSchedules
+            'upcomingSchedules' => $dashboard['upcoming_schedules']
                 ->map(fn (ExamSchedule $schedule): array => [
                     'id' => $schedule->id,
                     'package' => $schedule->examPackage?->name,
@@ -96,16 +58,7 @@ class PageController extends Controller
     {
         $now = now();
         $schoolIds = $request->user()->accessibleSchoolIds();
-        $schedules = ExamSchedule::query()
-            ->where('status', 'aktif')
-            ->whereDate('exam_date', $now->toDateString())
-            ->whereTime('open_time', '<=', $now->format('H:i:s'))
-            ->whereTime('close_time', '>=', $now->format('H:i:s'))
-            ->whereHas('examPackage', fn ($query) => $query
-                ->where('status', 'aktif')
-                ->whereIn('school_id', $schoolIds))
-            ->with(['examPackage', 'schoolClass', 'subject'])
-            ->get();
+        $schedules = $this->pages->monitoringSchedules($schoolIds, $now);
 
         $participants = [];
 
@@ -114,24 +67,16 @@ class PageController extends Controller
             $questionBank = $examAccess->resolveQuestionBank($examSchedule, $examPackage);
             $totalQuestions = $questionBank === null
                 ? 0
-                : Question::query()
-                    ->where('question_bank_id', $questionBank->id)
-                    ->where('is_active', true)
-                    ->count();
-            $scheduledParticipants = ExamParticipant::query()
-                ->where('school_id', $examPackage->school_id)
-                ->where('academic_year_id', $examPackage->academic_year_id)
-                ->whereHas('student.classMembers', fn ($query) => $query
-                    ->where('class_id', $examSchedule->class_id)
-                    ->where('academic_year_id', $examPackage->academic_year_id))
-                ->with(['student', 'room'])
-                ->get();
-            $attempts = ExamAttempt::query()
-                ->where('exam_schedule_id', $examSchedule->id)
-                ->whereIn('exam_participant_id', $scheduledParticipants->pluck('id'))
-                ->with(['answers.question'])
-                ->get()
-                ->keyBy('exam_participant_id');
+                : $this->pages->activeQuestionCount($questionBank->id);
+            $scheduledParticipants = $this->pages->scheduledParticipants(
+                $examSchedule,
+                (int) $examPackage->school_id,
+                (int) $examPackage->academic_year_id,
+            );
+            $attempts = $this->pages->attemptsForSchedule(
+                $examSchedule->id,
+                $scheduledParticipants->pluck('id')->all(),
+            );
 
             foreach ($scheduledParticipants as $participant) {
                 $participants[] = $this->presentMonitoringParticipant(
