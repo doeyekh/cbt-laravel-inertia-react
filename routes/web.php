@@ -16,6 +16,7 @@ use App\Http\Controllers\Admin\ExamReportController;
 use App\Http\Controllers\Admin\ExamScheduleController;
 use App\Http\Controllers\Admin\ExamTypeController;
 use App\Http\Controllers\Admin\LegerGradeController;
+use App\Http\Controllers\Admin\MonitoringController;
 use App\Http\Controllers\Admin\NominalListController;
 use App\Http\Controllers\Admin\PageController;
 use App\Http\Controllers\Admin\QuestionBankController;
@@ -90,8 +91,16 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         Route::get('/', [PageController::class, 'dashboard'])->name('dashboard');
 
-        Route::get('/monitoring', [PageController::class, 'monitoring'])
-            ->middleware('school-admin')->name('monitoring.index');
+        Route::middleware('monitoring.access')->group(function () {
+            Route::get('/monitoring', [MonitoringController::class, 'index'])
+                ->name('monitoring.index');
+            Route::patch('/monitoring/schedules/{examSchedule}/status', [MonitoringController::class, 'toggleSchedule'])
+                ->name('monitoring.schedules.toggle-status');
+            Route::post('/monitoring/exam-packages/{examPackage}/access-token', [MonitoringController::class, 'generateAccessToken'])
+                ->name('monitoring.access-token.store');
+            Route::delete('/monitoring/exam-packages/{examPackage}/access-token', [MonitoringController::class, 'revokeAccessToken'])
+                ->name('monitoring.access-token.destroy');
+        });
         Route::middleware('reports')->group(function () {
             Route::get('/reports', [ExamReportController::class, 'index'])
                 ->name('reports.index');

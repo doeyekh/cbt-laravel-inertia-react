@@ -22,9 +22,19 @@ interface PageRepositoryInterface
      * Get the schedules that are currently open for monitoring.
      *
      * @param  array<int, int>  $accessibleSchoolIds
+     * @param  array<int, int>|null  $roomIds  Limit results to the given rooms when not null.
      * @return Collection<int, ExamSchedule>
      */
-    public function monitoringSchedules(array $accessibleSchoolIds, Carbon $now): Collection;
+    public function monitoringSchedules(array $accessibleSchoolIds, Carbon $now, ?array $roomIds = null): Collection;
+
+    /**
+     * Get today's schedules used by the monitoring control panel.
+     *
+     * @param  array<int, int>  $accessibleSchoolIds
+     * @param  array<int, int>|null  $roomIds  Limit results to the given rooms when not null.
+     * @return Collection<int, ExamSchedule>
+     */
+    public function monitoringScheduleControls(array $accessibleSchoolIds, Carbon $now, ?array $roomIds = null): Collection;
 
     /**
      * Count the active questions of the given question bank.
@@ -34,9 +44,15 @@ interface PageRepositoryInterface
     /**
      * Get the participants scheduled for the given schedule.
      *
+     * @param  array<int, int>|null  $roomIds  Limit results to the given rooms when not null.
      * @return Collection<int, ExamParticipant>
      */
-    public function scheduledParticipants(ExamSchedule $schedule, int $schoolId, int $academicYearId): Collection;
+    public function scheduledParticipants(
+        ExamSchedule $schedule,
+        int $schoolId,
+        int $academicYearId,
+        ?array $roomIds = null,
+    ): Collection;
 
     /**
      * Get the attempts of the given schedule keyed by participant identifier.

@@ -2,16 +2,10 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\ExamAttemptStatus;
 use App\Http\Controllers\Controller;
-use App\Models\ExamAnswer;
-use App\Models\ExamAttempt;
-use App\Models\ExamParticipant;
 use App\Models\ExamSchedule;
 use App\Repositories\Contracts\PageRepositoryInterface;
-use App\Services\ExamScheduleAccessService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -52,114 +46,5 @@ class PageController extends Controller
                 ])
                 ->values(),
         ]);
-    }
-
-    public function monitoring(Request $request, ExamScheduleAccessService $examAccess): Response
-    {
-        $now = now();
-        $schoolIds = $request->user()->accessibleSchoolIds();
-        $schedules = $this->pages->monitoringSchedules($schoolIds, $now);
-
-        $participants = [];
-
-        foreach ($schedules as $examSchedule) {
-            $examPackage = $examSchedule->examPackage;
-            $questionBank = $examAccess->resolveQuestionBank($examSchedule, $examPackage);
-            $totalQuestions = $questionBank === null
-                ? 0
-                : $this->pages->activeQuestionCount($questionBank->id);
-            $scheduledParticipants = $this->pages->scheduledParticipants(
-                $examSchedule,
-                (int) $examPackage->school_id,
-                (int) $examPackage->academic_year_id,
-            );
-            $attempts = $this->pages->attemptsForSchedule(
-                $examSchedule->id,
-                $scheduledParticipants->pluck('id')->all(),
-            );
-
-            foreach ($scheduledParticipants as $participant) {
-                $participants[] = $this->presentMonitoringParticipant(
-                    $examSchedule,
-                    $participant,
-                    $attempts->get($participant->id),
-                    $totalQuestions,
-                    $now,
-                );
-            }
-        }
-
-        return Inertia::render('Monitoring/Index', [
-            'title' => 'Monitoring Ujian',
-            'classes' => $schedules
-                ->map(fn (ExamSchedule $examSchedule): array => [
-                    'id' => $examSchedule->class_id,
-                    'name' => $examSchedule->schoolClass?->name ?? 'Kelas',
-                ])
-                ->unique('id')
-                ->sortBy('name')
-                ->values(),
-            'participants' => $participants,
-        ]);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function presentMonitoringParticipant(
-        ExamSchedule $examSchedule,
-        ExamParticipant $participant,
-        ?ExamAttempt $attempt,
-        int $totalQuestions,
-        Carbon $now,
-    ): array {
-        $answeredCount = $attempt?->answers
-            ->filter(fn (ExamAnswer $answer): bool => $answer->answer !== null
-                && $answer->answer !== ''
-                && $answer->answer !== 'flagged')
-            ->count() ?? 0;
-        $isOnline = $attempt?->updated_at?->gte($now->copy()->subMinutes(5)) ?? false;
-        $pendingEssayCount = $attempt?->answers
-            ->filter(fn (ExamAnswer $answer): bool => $answer->question?->type?->value === 'esai'
-                && $answer->answer !== null
-                && trim($answer->answer) !== ''
-                && $answer->score_awarded === null)
-            ->count() ?? 0;
-
-        return [
-            'id' => "{$examSchedule->id}-{$participant->id}",
-            'attempt_id' => $attempt?->id,
-            'no' => (string) $participant->participant_number,
-            'name' => $participant->student?->name ?? 'Peserta Ujian',
-            'nisn' => $participant->student?->nisn ?? '-',
-            'class_id' => $examSchedule->class_id,
-            'class' => $examSchedule->schoolClass?->name ?? '-',
-            'room' => $participant->room?->name ?? '-',
-            'subject' => $examSchedule->subject?->name ?? '-',
-            'progress' => [
-                'current' => $answeredCount,
-                'total' => $totalQuestions,
-                'percent' => $totalQuestions > 0
-                    ? (int) round($answeredCount / $totalQuestions * 100)
-                    : 0,
-            ],
-            'connection' => $attempt === null
-                ? 'not_started'
-                : ($isOnline ? 'stable' : 'disconnected'),
-            'last_activity' => $attempt?->updated_at?->toIso8601String(),
-            'time_spent_seconds' => $attempt?->time_spent_seconds ?? 0,
-            'flagged_count' => $attempt?->answers->where('is_flagged', true)->count() ?? 0,
-            'status' => $attempt === null
-                ? 'not_started'
-                : ($attempt->status === ExamAttemptStatus::InProgress
-                    ? ($isOnline ? 'active' : 'disconnected')
-                    : 'submitted'),
-            'can_extend_time' => $attempt?->status === ExamAttemptStatus::InProgress,
-            'can_unlock' => $attempt?->isSubmitted() ?? false,
-            'pending_essay_count' => $pendingEssayCount,
-            'grade_url' => $pendingEssayCount > 0
-                ? route('admin.exam-attempts.essays.index', $attempt)
-                : null,
-        ];
     }
 }

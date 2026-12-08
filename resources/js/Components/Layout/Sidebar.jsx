@@ -80,6 +80,7 @@ export default function Sidebar({ isOpen, onClose }) {
     // Admin sekolah dan kepala sekolah memakai role "guru" tetapi punya hak akses tersendiri.
     const isRestrictedGuru = isGuru && !isSchoolAdmin && !isHeadmaster;
     const canAccessSchool = user?.can_access_school ?? isAdministrator;
+    const canAccessMonitoring = user?.can_access_monitoring ?? isSchoolAdmin;
 
     // Route helper only works after Ziggy is initialized on the client,
     // so the navigation config is built during render, not at module scope.
@@ -87,9 +88,11 @@ export default function Sidebar({ isOpen, onClose }) {
         () =>
             buildNavItems()
                 .filter((item) => {
-                    // Guru hanya melihat bank soal dan laporan.
+                    // Guru hanya melihat bank soal, laporan, dan monitoring bila menjadi PIC ruangan.
                     if (isRestrictedGuru) {
-                        return ['Pengelolaan Ujian', 'Laporan'].includes(item.name);
+                        return canAccessMonitoring
+                            ? ['Pengelolaan Ujian', 'Laporan', 'Monitoring Ujian'].includes(item.name)
+                            : ['Pengelolaan Ujian', 'Laporan'].includes(item.name);
                     }
 
                     if (item.name === 'Users') {
@@ -97,7 +100,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     }
 
                     if (item.name === 'Monitoring Ujian') {
-                        return isSchoolAdmin;
+                        return canAccessMonitoring;
                     }
 
                     if (item.name === 'Laporan') {
@@ -164,7 +167,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     return item;
                 })
                 .filter((item) => !item.children || item.children.length > 0),
-        [isAdministrator, isRestrictedGuru, isSchoolAdmin, canAccessSchool]
+        [isAdministrator, isRestrictedGuru, isSchoolAdmin, canAccessSchool, canAccessMonitoring]
     );
 
     // Deteksi apakah URL saat ini cocok dengan href.

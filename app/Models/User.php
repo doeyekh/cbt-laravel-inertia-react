@@ -28,6 +28,8 @@ class User extends Authenticatable
 
     private ?array $accessibleSchoolIdsCache = null;
 
+    private ?array $responsibleRoomIdsCache = null;
+
     /**
      * Get the questions created by this user.
      *
@@ -274,6 +276,49 @@ class User extends Authenticatable
             ->unique()
             ->values()
             ->all();
+    }
+
+    /**
+     * Get the room ids where the user acts as the person in charge (PIC).
+     *
+     * @return array<int, int>
+     */
+    public function responsibleRoomIds(): array
+    {
+        if ($this->responsibleRoomIdsCache !== null) {
+            return $this->responsibleRoomIdsCache;
+        }
+
+        return $this->responsibleRoomIdsCache = Room::query()
+            ->where('pic_id', $this->id)
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Check if the user is assigned as PIC of any room.
+     */
+    public function isRoomPic(): bool
+    {
+        return $this->responsibleRoomIds() !== [];
+    }
+
+    /**
+     * Check if the user may access the exam monitoring module.
+     */
+    public function canAccessMonitoring(): bool
+    {
+        return $this->isSchoolAdmin() || $this->isRoomPic();
+    }
+
+    /**
+     * Check if the user may monitor every room in their accessible schools.
+     */
+    public function canMonitorAllRooms(): bool
+    {
+        return $this->isSchoolAdmin();
     }
 
     /**

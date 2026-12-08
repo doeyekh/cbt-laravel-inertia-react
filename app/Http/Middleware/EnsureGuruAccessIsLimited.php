@@ -33,6 +33,15 @@ class EnsureGuruAccessIsLimited
     ];
 
     /**
+     * Sub-rute monitoring boleh diakses guru yang menjadi PIC ruangan.
+     *
+     * @var list<string>
+     */
+    private const PIC_ALLOWED_ROUTE_PREFIXES = [
+        'admin.monitoring.',
+    ];
+
+    /**
      * Batasi guru hanya pada menu yang diizinkan.
      *
      * @param  Closure(Request): (Response)  $next
@@ -60,6 +69,14 @@ class EnsureGuruAccessIsLimited
         foreach (self::ALLOWED_ROUTE_PREFIXES as $prefix) {
             if (str_starts_with($routeName, $prefix)) {
                 return $next($request);
+            }
+        }
+
+        if ($user->isRoomPic()) {
+            foreach (self::PIC_ALLOWED_ROUTE_PREFIXES as $prefix) {
+                if (str_starts_with($routeName, $prefix)) {
+                    return $next($request);
+                }
             }
         }
 

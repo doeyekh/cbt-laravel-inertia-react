@@ -42,6 +42,7 @@ class HandleInertiaRequests extends Middleware
         $isHeadmaster = $user !== null && ! $isAdministrator && $user->isHeadmaster();
         $isSchoolAdmin = $user !== null && ! $isAdministrator && $user->isSchoolAdmin();
         $isRestrictedGuru = $isGuru && ! $isSchoolAdmin && ! $isHeadmaster;
+        $isRoomPic = $user?->isRoomPic() ?? false;
 
         return [
             ...parent::share($request),
@@ -55,6 +56,8 @@ class HandleInertiaRequests extends Middleware
                     'is_headmaster' => $isHeadmaster,
                     'is_school_admin' => $isSchoolAdmin,
                     'is_restricted_guru' => $isRestrictedGuru,
+                    'is_room_pic' => $isRoomPic,
+                    'can_access_monitoring' => $isSchoolAdmin || $isRoomPic,
                     'can_access_school' => $isAdministrator || $isHeadmaster || $isSchoolAdmin,
                     'can_manage_question_banks' => $isAdministrator
                         || $isSchoolAdmin

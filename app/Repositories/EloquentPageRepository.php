@@ -79,19 +79,40 @@ class EloquentPageRepository implements PageRepositoryInterface
      * Get the schedules that are currently open for monitoring.
      *
      * @param  array<int, int>  $accessibleSchoolIds
+     * @param  array<int, int>|null  $roomIds
      * @return Collection<int, ExamSchedule>
      */
-    public function monitoringSchedules(array $accessibleSchoolIds, Carbon $now): Collection
+    public function monitoringSchedules(array $accessibleSchoolIds, Carbon $now, ?array $roomIds = null): Collection
     {
         return ExamSchedule::query()
             ->where('status', ExamScheduleStatus::Aktif->value)
             ->whereDate('exam_date', $now->toDateString())
             ->whereTime('open_time', '<=', $now->format('H:i:s'))
             ->whereTime('close_time', '>=', $now->format('H:i:s'))
+            ->when($roomIds !== null, fn (Builder $query) => $query->whereIn('room_id', $roomIds))
             ->whereHas('examPackage', fn (Builder $query) => $query
                 ->where('status', ExamPackageStatus::Aktif->value)
                 ->whereIn('school_id', $accessibleSchoolIds))
             ->with(['examPackage', 'schoolClass', 'subject'])
+            ->get();
+    }
+
+    /**
+     * Get today's schedules used by the monitoring control panel.
+     *
+     * @param  array<int, int>  $accessibleSchoolIds
+     * @param  array<int, int>|null  $roomIds
+     * @return Collection<int, ExamSchedule>
+     */
+    public function monitoringScheduleControls(array $accessibleSchoolIds, Carbon $now, ?array $roomIds = null): Collection
+    {
+        return ExamSchedule::query()
+            ->whereDate('exam_date', $now->toDateString())
+            ->when($roomIds !== null, fn (Builder $query) => $query->whereIn('room_id', $roomIds))
+            ->whereHas('examPackage', fn (Builder $query) => $query
+                ->whereIn('school_id', $accessibleSchoolIds))
+            ->with(['examPackage', 'schoolClass', 'subject', 'room'])
+            ->orderBy('open_time')
             ->get();
     }
 
@@ -109,13 +130,19 @@ class EloquentPageRepository implements PageRepositoryInterface
     /**
      * Get the participants scheduled for the given schedule.
      *
+     * @param  array<int, int>|null  $roomIds
      * @return Collection<int, ExamParticipant>
      */
-    public function scheduledParticipants(ExamSchedule $schedule, int $schoolId, int $academicYearId): Collection
-    {
+    public function scheduledParticipants(
+        ExamSchedule $schedule,
+        int $schoolId,
+        int $academicYearId,
+        ?array $roomIds = null,
+    ): Collection {
         return ExamParticipant::query()
             ->where('school_id', $schoolId)
             ->where('academic_year_id', $academicYearId)
+            ->when($roomIds !== null, fn (Builder $query) => $query->whereIn('room_id', $roomIds))
             ->whereHas('student.classMembers', fn (Builder $query) => $query
                 ->where('class_id', $schedule->class_id)
                 ->where('academic_year_id', $academicYearId))
