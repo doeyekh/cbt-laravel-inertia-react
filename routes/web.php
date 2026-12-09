@@ -377,6 +377,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 ->where('backup', '[A-Za-z0-9_.-]+')
                 ->name('backups.download');
 
+            Route::post('backups/restore-upload', [BackupController::class, 'restoreUploaded'])
+                ->middleware('throttle:5,1')
+                ->name('backups.restore-upload');
+
             Route::post('backups/{backup}/restore', [BackupController::class, 'restore'])
                 ->middleware('throttle:5,1')
                 ->where('backup', '[A-Za-z0-9_.-]+')

@@ -7,7 +7,7 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
-#[Signature('db:backup {--type=database : Jenis backup: database atau full}')]
+#[Signature('db:backup {--type=database : Jenis backup: database, public, atau full}')]
 #[Description('Membuat backup database atau database + file via Spatie Laravel Backup')]
 class BackupDatabaseCommand extends Command
 {
@@ -19,7 +19,7 @@ class BackupDatabaseCommand extends Command
         $type = BackupType::tryFrom((string) $this->option('type'));
 
         if ($type === null) {
-            $this->error('Jenis backup harus database atau full.');
+            $this->error('Jenis backup harus database, public, atau full.');
 
             return self::FAILURE;
         }
@@ -29,7 +29,11 @@ class BackupDatabaseCommand extends Command
         if ($type === BackupType::Database) {
             $arguments['--only-db'] = true;
         } else {
-            $arguments['--filename-suffix'] = 'full';
+            if ($type === BackupType::PublicFiles) {
+                $arguments['--config'] = 'backup_public';
+            }
+
+            $arguments['--filename-suffix'] = $type->filenameSuffix();
             $arguments['--timeout'] = 600;
         }
 

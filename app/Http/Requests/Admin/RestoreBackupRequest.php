@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Enums\RestoreFileMode;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class RestoreBackupRequest extends FormRequest
@@ -21,6 +23,12 @@ class RestoreBackupRequest extends FormRequest
         return [
             'current_password' => ['required', 'string'],
             'confirmation' => ['required', 'string', 'in:RESTORE'],
+            'restore_files' => ['nullable', 'boolean'],
+            'file_mode' => [
+                Rule::requiredIf(fn (): bool => $this->boolean('restore_files')),
+                'nullable',
+                Rule::enum(RestoreFileMode::class),
+            ],
         ];
     }
 
@@ -33,6 +41,8 @@ class RestoreBackupRequest extends FormRequest
             'current_password.required' => 'Kata sandi saat ini wajib diisi.',
             'confirmation.required' => 'Ketik RESTORE untuk mengonfirmasi.',
             'confirmation.in' => 'Ketikan konfirmasi harus tepat RESTORE.',
+            'file_mode.required' => 'Pilih cara pemulihan file: gabung atau timpa.',
+            'file_mode.enum' => 'Cara pemulihan file harus gabung atau timpa.',
         ];
     }
 

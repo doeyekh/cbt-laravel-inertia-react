@@ -10,7 +10,7 @@ return [
 
         'source' => [
             'files' => [
-                // Full backup mencakup file aplikasi; backup database memakai --only-db.
+                // File aplikasi untuk backup penuh; profil publik ada di config/backup_public.php.
                 'include' => [
                     base_path(),
                 ],
@@ -53,6 +53,22 @@ return [
 
         'tries' => 1,
         'retry_delay' => 0,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Berkas Publik yang Ikut Dipulihkan
+    |--------------------------------------------------------------------------
+    |
+    | Kunci adalah awalan path di dalam arsip backup, nilainya folder tujuan
+    | saat restore. Restore file hanya menyentuh dua folder ini.
+    |
+    */
+    'public_files' => [
+        'roots' => [
+            'public/img' => public_path('img'),
+            'storage/app/public' => storage_path('app/public'),
+        ],
     ],
 
     // Matikan notifikasi default.

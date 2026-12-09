@@ -33,12 +33,28 @@ const formatDate = (value) => {
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString('id-ID');
 };
 
+const restoreFileModes = [
+    {
+        value: 'merge',
+        label: 'Gabung',
+        description: 'Pertahankan file saat ini, lalu tambahkan file dari backup.',
+        icon: 'merge',
+    },
+    {
+        value: 'overwrite',
+        label: 'Timpa',
+        description: 'Hapus file publik saat ini, lalu samakan dengan isi backup.',
+        icon: 'swap_horiz',
+    },
+];
+
 export default function BackupsIndex({ backups, settings, types }) {
     const { flash } = usePage().props;
     const { toasts, toast, dismiss } = useToast();
     const handledToast = useRef(null);
 
     const [createOpen, setCreateOpen] = useState(false);
+    const [uploadOpen, setUploadOpen] = useState(false);
     const [restoring, setRestoring] = useState(null);
     const [deleting, setDeleting] = useState(null);
     const [deletingProcess, setDeletingProcess] = useState(false);
@@ -50,6 +66,17 @@ export default function BackupsIndex({ backups, settings, types }) {
     const restoreForm = useForm({
         current_password: '',
         confirmation: '',
+        restore_files: false,
+        file_mode: 'merge',
+    });
+
+    const uploadForm = useForm({
+        file: null,
+        current_password: '',
+        confirmation: '',
+        keep_in_history: false,
+        restore_files: false,
+        file_mode: 'merge',
     });
 
     useEffect(() => {
@@ -117,6 +144,33 @@ export default function BackupsIndex({ backups, settings, types }) {
         });
     };
 
+    const handleOpenUpload = () => {
+        uploadForm.reset();
+        uploadForm.clearErrors();
+        setUploadOpen(true);
+    };
+
+    const handleCloseUpload = () => {
+        if (uploadForm.processing) {
+            return;
+        }
+
+        setUploadOpen(false);
+    };
+
+    const handleUpload = (event) => {
+        event.preventDefault();
+
+        uploadForm.post(route('admin.backups.restore-upload'), {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                setUploadOpen(false);
+                uploadForm.reset();
+            },
+        });
+    };
+
     const handleConfirmDelete = () => {
         if (!deleting) {
             return;
@@ -134,7 +188,7 @@ export default function BackupsIndex({ backups, settings, types }) {
     const rows = backups ?? [];
     const backupTypeOptions = (types ?? []).map((type) => ({
         ...type,
-        icon: type.value === 'full' ? 'folder_zip' : 'database',
+        icon: { full: 'folder_zip', public: 'photo_library' }[type.value] ?? 'database',
     }));
 
     return (
@@ -151,14 +205,20 @@ export default function BackupsIndex({ backups, settings, types }) {
                             Backup &amp; Restore Database
                         </h1>
                         <p className="text-sm text-on-surface-variant font-body">
-                            Pilih backup database saja atau database beserta file aplikasi. Restore dibungkus dengan perlindungan kata sandi.
+                            Pilih backup database saja, database beserta file publik, atau seluruh file aplikasi. Restore dibungkus dengan perlindungan kata sandi.
                         </p>
                     </div>
 
-                    <Button onClick={handleOpenCreate}>
-                        <span className="material-symbols-outlined text-[18px]">backup</span>
-                        Buat Backup
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button variant="outline" onClick={handleOpenUpload}>
+                            <span className="material-symbols-outlined text-[18px]">upload_file</span>
+                            Restore dari File
+                        </Button>
+                        <Button onClick={handleOpenCreate}>
+                            <span className="material-symbols-outlined text-[18px]">backup</span>
+                            Buat Backup
+                        </Button>
+                    </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -230,7 +290,7 @@ export default function BackupsIndex({ backups, settings, types }) {
                                         <td data-label="Jenis" className="px-6 py-3">
                                             <span
                                                 className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-label font-semibold uppercase tracking-wider ${
-                                                    backup.type === 'full'
+                                                    backup.type !== 'database'
                                                         ? 'bg-primary/10 text-primary'
                                                         : 'bg-surface-container text-on-surface-variant'
                                                 }`}
@@ -361,6 +421,153 @@ export default function BackupsIndex({ backups, settings, types }) {
                 </form>
             </Modal>
 
+            <Modal isOpen={uploadOpen} onClose={handleCloseUpload} maxWidth="max-w-md">
+                <form onSubmit={handleUpload} className="space-y-4">
+                    <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-full bg-error-container/20 flex items-center justify-center">
+                            <span className="material-symbols-outlined text-error text-[20px]">upload_file</span>
+                        </div>
+                        <div>
+                            <h3 className="font-headline font-semibold text-on-surface text-lg">
+                                Restore dari File
+                            </h3>
+                            <p className="text-[11px] text-on-surface-variant font-body">
+                                Gunakan ZIP backup yang pernah diunduh.
+                            </p>
+                        </div>
+                    </div>
+
+                    <p className="text-sm text-on-surface-variant font-body leading-relaxed">
+                        Seluruh data saat ini akan diganti oleh isi berkas. Pastikan tidak ada ujian yang sedang berlangsung. Secara bawaan hanya database yang dipulihkan; centang opsi file publik bila arsip memuatnya. Anda mungkin akan keluar dari sesi setelah restore.
+                    </p>
+
+                    <div>
+                        <label
+                            htmlFor="backup_file"
+                            className="block text-[11px] font-label font-semibold text-on-surface-variant mb-1.5 uppercase tracking-wider"
+                        >
+                            Berkas Backup (.zip)
+                        </label>
+                        <input
+                            id="backup_file"
+                            type="file"
+                            accept=".zip,application/zip"
+                            onChange={(event) => uploadForm.setData('file', event.target.files?.[0] ?? null)}
+                            disabled={uploadForm.processing}
+                            className="w-full bg-surface-container-low text-on-surface font-body text-sm px-3 py-2 rounded-xl focus:outline-none focus:bg-surface-container-high focus:ring-2 focus:ring-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-label file:text-primary"
+                        />
+                        <p className="mt-1 text-[10px] font-body text-on-surface-variant">
+                            Maksimal 512 MB. Berkas harus berisi dump database (.sql).
+                        </p>
+                        {uploadForm.data.file && (
+                            <p className="mt-1 text-[10px] font-mono text-on-surface break-all">
+                                {uploadForm.data.file.name} ({formatBytes(uploadForm.data.file.size)})
+                            </p>
+                        )}
+                        {uploadForm.errors.file && (
+                            <p className="mt-1 text-[10px] font-label text-error">
+                                {uploadForm.errors.file}
+                            </p>
+                        )}
+                    </div>
+
+                    <label className="flex items-start gap-2 cursor-pointer select-none">
+                        <input
+                            type="checkbox"
+                            checked={uploadForm.data.keep_in_history}
+                            onChange={(event) => uploadForm.setData('keep_in_history', event.target.checked)}
+                            disabled={uploadForm.processing}
+                            className="mt-0.5 h-4 w-4 rounded border-outline text-primary focus:ring-primary/30"
+                        />
+                        <span className="text-[11px] font-body text-on-surface-variant leading-relaxed">
+                            Simpan berkas ini ke riwayat backup setelah restore berhasil.
+                        </span>
+                    </label>
+
+                    <div className="space-y-2">
+                        <label className="flex items-start gap-2 cursor-pointer select-none">
+                            <input
+                                type="checkbox"
+                                checked={uploadForm.data.restore_files}
+                                onChange={(event) => uploadForm.setData('restore_files', event.target.checked)}
+                                disabled={uploadForm.processing}
+                                className="mt-0.5 h-4 w-4 rounded border-outline text-primary focus:ring-primary/30"
+                            />
+                            <span className="text-[11px] font-body text-on-surface-variant leading-relaxed">
+                                Pulihkan file publik juga (<span className="font-mono">public/img</span> dan{' '}
+                                <span className="font-mono">storage publik</span>). Safety backup file dibuat otomatis.
+                            </span>
+                        </label>
+
+                        {uploadForm.data.restore_files && (
+                            <div className="grid grid-cols-2 gap-2">
+                                {restoreFileModes.map((mode) => (
+                                    <button
+                                        key={mode.value}
+                                        type="button"
+                                        onClick={() => uploadForm.setData('file_mode', mode.value)}
+                                        disabled={uploadForm.processing}
+                                        className={`text-left rounded-xl border p-3 transition ${
+                                            uploadForm.data.file_mode === mode.value
+                                                ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
+                                                : 'border-outline/40 hover:bg-surface-container-low'
+                                        }`}
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <span className="material-symbols-outlined text-[18px] text-primary">
+                                                {mode.icon}
+                                            </span>
+                                            <span className="font-label font-semibold text-on-surface text-xs">
+                                                {mode.label}
+                                            </span>
+                                        </div>
+                                        <p className="text-[10px] text-on-surface-variant font-body mt-1 leading-relaxed">
+                                            {mode.description}
+                                        </p>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+
+                        {uploadForm.errors.file_mode && (
+                            <p className="text-[10px] font-label text-error">
+                                {uploadForm.errors.file_mode}
+                            </p>
+                        )}
+                    </div>
+
+                    <Input
+                        id="upload_current_password"
+                        label="Kata Sandi Saat Ini"
+                        type="password"
+                        autoComplete="current-password"
+                        value={uploadForm.data.current_password}
+                        onChange={(event) => uploadForm.setData('current_password', event.target.value)}
+                        error={uploadForm.errors.current_password}
+                        disabled={uploadForm.processing}
+                    />
+
+                    <Input
+                        id="upload_confirmation"
+                        label="Ketik RESTORE untuk Konfirmasi"
+                        value={uploadForm.data.confirmation}
+                        onChange={(event) => uploadForm.setData('confirmation', event.target.value)}
+                        error={uploadForm.errors.confirmation}
+                        disabled={uploadForm.processing}
+                        placeholder="RESTORE"
+                    />
+
+                    <div className="flex items-center gap-3 justify-end pt-2">
+                        <Button variant="secondary" onClick={handleCloseUpload} disabled={uploadForm.processing}>
+                            Batal
+                        </Button>
+                        <Button type="submit" variant="danger" loading={uploadForm.processing}>
+                            Ya, Pulihkan
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
+
             <Modal isOpen={restoring !== null} onClose={handleCloseRestore} maxWidth="max-w-md">
                 <form onSubmit={handleRestore} className="space-y-4">
                     <div className="flex items-center gap-3">
@@ -375,8 +582,62 @@ export default function BackupsIndex({ backups, settings, types }) {
                     <p className="text-sm text-on-surface-variant font-body leading-relaxed">
                         Seluruh data saat ini akan diganti dari backup{' '}
                         <span className="font-mono text-[11px] text-on-surface">{restoring?.filename}</span>.
-                        Pastikan tidak ada ujian yang sedang berlangsung. Restore hanya memulihkan database, bukan file aplikasi. Anda mungkin akan keluar dari sesi setelah restore.
+                        Pastikan tidak ada ujian yang sedang berlangsung. Anda mungkin akan keluar dari sesi setelah restore.
                     </p>
+
+                    {restoring && restoring.type !== 'database' && (
+                        <div className="space-y-2">
+                            <label className="flex items-start gap-2 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={restoreForm.data.restore_files}
+                                    onChange={(event) => restoreForm.setData('restore_files', event.target.checked)}
+                                    disabled={restoreForm.processing}
+                                    className="mt-0.5 h-4 w-4 rounded border-outline text-primary focus:ring-primary/30"
+                                />
+                                <span className="text-[11px] font-body text-on-surface-variant leading-relaxed">
+                                    Pulihkan file publik dari backup ini juga (<span className="font-mono">public/img</span>{' '}
+                                    dan <span className="font-mono">storage publik</span>). Safety backup file dibuat otomatis.
+                                </span>
+                            </label>
+
+                            {restoreForm.data.restore_files && (
+                                <div className="grid grid-cols-2 gap-2">
+                                    {restoreFileModes.map((mode) => (
+                                        <button
+                                            key={mode.value}
+                                            type="button"
+                                            onClick={() => restoreForm.setData('file_mode', mode.value)}
+                                            disabled={restoreForm.processing}
+                                            className={`text-left rounded-xl border p-3 transition ${
+                                                restoreForm.data.file_mode === mode.value
+                                                    ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
+                                                    : 'border-outline/40 hover:bg-surface-container-low'
+                                            }`}
+                                        >
+                                            <div className="flex items-center gap-2">
+                                                <span className="material-symbols-outlined text-[18px] text-primary">
+                                                    {mode.icon}
+                                                </span>
+                                                <span className="font-label font-semibold text-on-surface text-xs">
+                                                    {mode.label}
+                                                </span>
+                                            </div>
+                                            <p className="text-[10px] text-on-surface-variant font-body mt-1 leading-relaxed">
+                                                {mode.description}
+                                            </p>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            {restoreForm.errors.file_mode && (
+                                <p className="text-[10px] font-label text-error">
+                                    {restoreForm.errors.file_mode}
+                                </p>
+                            )}
+                        </div>
+                    )}
 
                     <Input
                         id="current_password"
